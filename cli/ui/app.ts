@@ -3,6 +3,8 @@ import type { Asset } from "../store.ts";
 
 // One thumbnail size everywhere, so the gallery mints at most one resized copy per image.
 const THUMBNAIL_WIDTH = 640;
+const PAGE_SIZE = 48;
+const CHECK_ICON = `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5L20 7" /></svg>`;
 
 const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 
@@ -15,11 +17,20 @@ const selectionBar = $("#selection-bar");
 const confirmDialog = $<HTMLDialogElement>("#confirm-delete");
 const toast = $("#toast");
 const dropOverlay = $("#drop-overlay");
+const more = $("#more");
 
 let baseUrl = "";
 let sizes: number[] = [];
 let filter = "all";
+let assets: Asset[] = [];
+let fresh = new Set<string>();
+let rendered = 0;
+let syncing = false;
 const selected = new Set<string>();
+
+const kindOf = (asset: Asset) =>
+	TRANSFORMABLE.has(asset.contentType) ? "image" : asset.contentType.startsWith("video/") ? "video" : "other";
+const visibleAssets = () => (filter === "all" ? assets : assets.filter((asset) => kindOf(asset) === filter));
 
 const widthOptions = () =>
 	[`<option value="">Original</option>`, ...sizes.map((size) => `<option value="${size}">${size}px</option>`)].join("");
@@ -43,11 +54,11 @@ function notify(message: string, tone: "info" | "error" = "info") {
 
 async function copy(button: HTMLButtonElement, text: string) {
 	await navigator.clipboard.writeText(text);
-	const label = button.textContent;
-	button.textContent = "Copied";
+	const icon = button.innerHTML;
+	button.innerHTML = CHECK_ICON;
 	button.dataset.copied = "true";
 	setTimeout(() => {
-		button.textContent = label;
+		button.innerHTML = icon;
 		delete button.dataset.copied;
 	}, 1200);
 }
@@ -61,14 +72,12 @@ function confirmDelete(count: number) {
 	});
 }
 
-function render(asset: Asset, fresh: boolean) {
+function render(asset: Asset) {
 	const card = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
-	const isImage = TRANSFORMABLE.has(asset.contentType);
-	const isVideo = asset.contentType.startsWith("video/");
+	const isImage = kindOf(asset) === "image";
+	const isVideo = kindOf(asset) === "video";
 	card.dataset.key = asset.key;
-	card.dataset.kind = isImage ? "image" : isVideo ? "video" : "other";
-	if (fresh) card.dataset.fresh = "true";
-	card.hidden = filter !== "all" && card.dataset.kind !== filter;
+	if (fresh.has(asset.key)) card.dataset.fresh = "true";
 
 	const preview = card.querySelector<HTMLAnchorElement>(".preview")!;
 	preview.href = asset.url;
@@ -84,7 +93,7 @@ function render(asset: Asset, fresh: boolean) {
 		video.preload = "metadata";
 		video.muted = true;
 		video.playsInline = true;
-		video.addEventListener("mouseenter", () => video.play());
+		video.addEventListener("mouseenter", () => video.play().catch(() => {}));
 		video.addEventListener("mouseleave", () => video.pause());
 		preview.append(video);
 	} else {
@@ -140,10 +149,73 @@ function render(asset: Asset, fresh: boolean) {
 	return card;
 }
 
-async function load(fresh: Set<string> = new Set()) {
+/** Appends the next page of cards; R2 can't list by date, so the whole listing is fetched once and paged here. */
+function renderMore() {
+	const visible = visibleAssets();
+	const next = visible.slice(rendered, rendered + PAGE_SIZE);
+	gallery.append(...next.map(render));
+	rendered += next.length;
+	more.hidden = rendered >= visible.length;
+	updateSelection();
+}
+
+function renderAll() {
+	const keep = Math.max(rendered, PAGE_SIZE);
+	gallery.replaceChildren();
+	rendered = 0;
+	while (rendered < Math.min(keep, visibleAssets().length)) renderMore();
+	if (!rendered) renderMore();
+	const total = visibleAssets().length;
+	summary.textContent = syncing
+		? `${plural(total, "asset")}, checking for new uploads…`
+		: `${plural(total, "asset")}, newest first. Drop files anywhere or paste a screenshot to upload.`;
+}
+
+type Listing = { baseUrl: string; sizes: number[]; assets: Asset[] };
+const LISTING_CACHE = "bb:listing";
+
+function readCachedListing() {
+	try {
+		return JSON.parse(localStorage.getItem(LISTING_CACHE) ?? "null") as Listing | null;
+	} catch {
+		return null;
+	}
+}
+
+/** Paints the last listing immediately, then swaps in the live one, highlighting anything added since. */
+async function start() {
+	const cached = readCachedListing();
+	if (cached) {
+		syncing = true;
+		apply(cached);
+	}
+	const known = cached && new Set(cached.assets.map((asset) => asset.key));
+	const listing = await fetchListing();
+	syncing = false;
+	if (!listing) return cached && renderAll();
+	const added = known ? listing.assets.filter((asset) => !known.has(asset.key)).map((asset) => asset.key) : [];
+	apply(listing, new Set(added));
+}
+
+async function fetchListing() {
 	const response = await fetch("/api/assets");
-	if (!response.ok) return notify(`Couldn't load assets: ${await response.text()}`, "error");
-	const data = (await response.json()) as { baseUrl: string; sizes: number[]; assets: Asset[] };
+	if (!response.ok) {
+		notify(`Couldn't load assets: ${await response.text()}`, "error");
+		return undefined;
+	}
+	const listing = (await response.json()) as Listing;
+	try {
+		localStorage.setItem(LISTING_CACHE, JSON.stringify(listing));
+	} catch {}
+	return listing;
+}
+
+async function load(freshKeys: Set<string> = new Set()) {
+	const listing = await fetchListing();
+	if (listing) apply(listing, freshKeys);
+}
+
+function apply(data: Listing, freshKeys: Set<string> = new Set()) {
 	if (!sizes.length) {
 		sizes = data.sizes;
 		defaultWidth.innerHTML = widthOptions();
@@ -153,12 +225,12 @@ async function load(fresh: Set<string> = new Set()) {
 	}
 	baseUrl = data.baseUrl;
 
-	const keys = new Set(data.assets.map((asset) => asset.key));
-	for (const key of selected) if (!keys.has(key)) selected.delete(key);
+	assets = data.assets;
+	fresh = freshKeys;
 
-	gallery.replaceChildren(...data.assets.map((asset) => render(asset, fresh.has(asset.key))));
-	summary.textContent = `${plural(data.assets.length, "asset")}, newest first. Drop files anywhere or paste a screenshot to upload.`;
-	updateSelection();
+	const keys = new Set(assets.map((asset) => asset.key));
+	for (const key of selected) if (!keys.has(key)) selected.delete(key);
+	renderAll();
 }
 
 function updateSelection() {
@@ -247,8 +319,8 @@ window.addEventListener("paste", (event) => {
 });
 
 $("#select-all").addEventListener("click", () => {
-	for (const card of gallery.querySelectorAll<HTMLElement>(".card:not([hidden])")) selected.add(card.dataset.key!);
-	for (const box of gallery.querySelectorAll<HTMLInputElement>(".card:not([hidden]) .select-box")) box.checked = true;
+	for (const asset of visibleAssets()) selected.add(asset.key);
+	for (const box of gallery.querySelectorAll<HTMLInputElement>(".select-box")) box.checked = true;
 	updateSelection();
 });
 $("#clear-selection").addEventListener("click", () => {
@@ -272,10 +344,14 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-filter]
 	button.addEventListener("click", () => {
 		filter = button.dataset.filter ?? "all";
 		for (const other of document.querySelectorAll("[data-filter]")) other.setAttribute("aria-pressed", String(other === button));
-		for (const card of gallery.querySelectorAll<HTMLElement>(".card")) {
-			card.hidden = filter !== "all" && card.dataset.kind !== filter;
-		}
+		rendered = 0;
+		renderAll();
 	});
 }
 
-await load();
+$("#load-more").addEventListener("click", renderMore);
+new IntersectionObserver((entries) => {
+	if (entries.some((entry) => entry.isIntersecting)) renderMore();
+}, { rootMargin: "800px" }).observe(more);
+
+await start();

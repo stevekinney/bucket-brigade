@@ -51,12 +51,13 @@ Uploading, listing, and deleting all run the `cf` CLI, so access to the bucket i
 
 `bb ui` starts a local server with `Bun.serve` at `http://127.0.0.1:9182` and opens it (`--port` to change the port, `--no-open` to skip opening it).
 
-- **Thumbnails:** every asset appears newest first. Images show as 640px thumbnails, and videos play on hover.
-- **Copying:** each image has a width dropdown, and you can copy either the URL or a Markdown embed.
+- **Thumbnails:** every asset appears newest first, 48 at a time, with more loading as you scroll. Images show as 640px thumbnails, and videos play on hover.
+- **Loading:** the gallery remembers the last listing in your browser and shows it immediately while it checks R2 for new uploads, then highlights anything added since.
+- **Copying:** each image has a width dropdown, a link button that copies the URL, and a Markdown button that copies an embed.
 - **Default width:** this setting sets every dropdown at once, and is remembered between visits.
 - **Filtering:** the buttons at the top filter by images or videos.
 - **Uploading:** use the Upload button, drop files anywhere on the page, or paste a screenshot with Cmd+V. New uploads are highlighted, and when you upload a single file its URL goes straight to your clipboard.
-- **Deleting:** each card has a Delete button. To delete several at once, check the box in a card's corner, then use the bar at the bottom ("Select all" selects everything the current filter shows). Every delete asks for confirmation first.
+- **Deleting:** hover a card and use the trash button in its corner. To delete several at once, check the box in a card's corner, then use the bar at the bottom ("Select all" selects everything the current filter shows). Every delete asks for confirmation first.
 
 The gallery server uploads and deletes with your `cf` login. It only accepts those requests from the gallery page itself, so other websites can't trigger them through `localhost`. It runs at most four `cf` operations at once.
 
