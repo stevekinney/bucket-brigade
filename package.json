@@ -2,16 +2,19 @@
 	"name": "bucket-brigade",
 	"private": true,
 	"type": "module",
+	"bin": {
+		"bb": "cli/bb.ts"
+	},
 	"scripts": {
 		"dev": "cf dev",
 		"build": "cf build",
 		"deploy": "cf deploy",
-		"typecheck": "cf workers types && tsc",
-		"upload": "bun scripts/upload.ts",
-		"delete": "bun scripts/delete.ts"
+		"typecheck": "cf workers types && tsc && tsc -p cli",
+		"bb": "bun cli/bb.ts"
 	},
 	"devDependencies": {
 		"@cloudflare/vite-plugin": "beta",
+		"@types/bun": "^1.4.4",
 		"cf": "^1.0.0-beta.28",
 		"typescript": "^7.0.2",
 		"vite": "^8.3.0"

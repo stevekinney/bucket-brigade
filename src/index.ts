@@ -1,13 +1,7 @@
 import { env } from "cloudflare:workers";
+import { FITS, FORMATS, type Format, snap, TRANSFORMABLE } from "./shared.ts";
 
 const IMMUTABLE = "public, max-age=31536000, immutable";
-const TRANSFORMABLE = new Set(["image/png", "image/jpeg", "image/webp", "image/avif", "image/gif"]);
-// Requested sizes snap up to this ladder so arbitrary URLs can't mint unbounded variants.
-const SIZES = [64, 128, 256, 320, 480, 640, 800, 960, 1280, 1600, 1920, 2560, 3200, 3840];
-const FITS = new Set(["scale-down", "contain", "cover", "crop", "pad"]);
-const FORMATS = { webp: "image/webp", avif: "image/avif", jpeg: "image/jpeg", png: "image/png" } as const;
-
-type Format = keyof typeof FORMATS;
 
 interface Variant {
 	width?: number;
@@ -16,12 +10,6 @@ interface Variant {
 	quality: number;
 	format: Format;
 }
-
-const snap = (value: string | null) => {
-	const n = Number.parseInt(value ?? "", 10);
-	if (!Number.isFinite(n) || n <= 0) return undefined;
-	return SIZES.find((size) => size >= n) ?? SIZES.at(-1);
-};
 
 function parseVariant(params: URLSearchParams): Variant | undefined {
 	const width = snap(params.get("w") ?? params.get("width"));

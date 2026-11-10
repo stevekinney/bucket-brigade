@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Bucket Brigade</title>
+		<link rel="preconnect" href="https://fonts.googleapis.com" />
+		<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600&display=swap" />
+		<link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=clash-grotesk@500,600&display=swap" />
+		<link rel="stylesheet" href="./styles.css" />
+	</head>
+	<body>
+		<header>
+			<h1>Bucket Brigade</h1>
+			<p id="summary">Loading assets…</p>
+			<div class="controls">
+				<div class="filters" role="group" aria-label="Filter by type">
+					<button type="button" data-filter="all" aria-pressed="true">All</button>
+					<button type="button" data-filter="image" aria-pressed="false">Images</button>
+					<button type="button" data-filter="video" aria-pressed="false">Videos</button>
+				</div>
+				<label class="default-width">
+					Default width
+					<select id="default-width"></select>
+				</label>
+			</div>
+		</header>
+		<main id="gallery" aria-live="polite"></main>
+		<template id="card">
+			<article class="card">
+				<a class="preview" target="_blank" rel="noopener"></a>
+				<div class="details">
+					<div class="meta"><span class="date"></span><span class="size"></span></div>
+					<code class="url"></code>
+					<div class="actions">
+						<select class="width" aria-label="Width"></select>
+						<button type="button" class="copy">Copy URL</button>
+						<button type="button" class="copy-markdown">Markdown</button>
+					</div>
+				</div>
+			</article>
+		</template>
+		<script type="module" src="./app.ts"></script>
+	</body>
+</html>

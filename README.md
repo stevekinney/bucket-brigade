@@ -2,27 +2,61 @@
 
 Bucket Brigade gives screenshots and screen recordings a permanent, shareable URL. Files live in a Cloudflare R2 bucket, a Worker serves them at `https://bucket-brigade.lost-gradient.workers.dev`, and images can be resized with query parameters. Each resized copy is saved back to R2 the first time someone asks for it, so it's never computed twice.
 
-## Usage
+## The `bb` CLI
 
-Upload one or more files and get a URL for each:
+Install it once from the project directory. `bun link` puts `bb` on your `PATH`, and you can then run it from anywhere:
 
 ```sh
-bun run upload screenshot.png recording.mp4
+bun install
+bun link
+```
+
+| Command | What it does |
+| --- | --- |
+| `bb upload <file...>` | Uploads files and prints a URL for each |
+| `bb list` | Lists assets, newest first, with clickable URLs |
+| `bb info <key\|url>` | Shows an asset's type, size, upload time, and saved resized copies |
+| `bb url <key\|url>` | Prints an asset's URL, optionally resized |
+| `bb open <key\|url>` | Opens an asset in the browser |
+| `bb delete <key\|url...>` | Deletes assets and every resized copy, and purges them from the edge cache |
+| `bb ui` | Opens a local gallery |
+
+```sh
+bb upload screenshot.png recording.mp4
 # https://bucket-brigade.lost-gradient.workers.dev/ac116eaace465637.png
 # https://bucket-brigade.lost-gradient.workers.dev/2b6429c9e34e912f.mp4
+
+bb url ac116eaace465637.png --width 1000
+# width 1000 snaps to 1280
+# https://bucket-brigade.lost-gradient.workers.dev/ac116eaace465637.png?w=1280
+
+bb upload screenshot.png --width 1280 --markdown
+# [![screenshot](…/ac116eaace465637.png?w=1280)](…/ac116eaace465637.png)
 ```
 
-Each file's key is the first 16 hex characters of its SHA-256 hash, plus its extension. Uploading the same file twice returns the same URL, and since a URL can only ever point to one set of bytes, every response is sent with `Cache-Control: public, max-age=31536000, immutable`.
+The resize flags, `--width`, `--height`, `--fit`, `--quality`, and `--format`, work with `upload`, `url`, and `open`. They map onto the query parameters described below.
 
-Uploading runs `cf r2 objects put`, so it uses whatever account the `cf` CLI is signed into. There's no upload endpoint on the Worker.
+- `list` takes `--limit`, `--type image|video`, and `--json`.
+- `info` and `upload` also take `--json`.
+- `upload` and `url` take `--markdown`, which prints an image embed that links to the full-size original.
+- `delete` asks for confirmation. Without a terminal it refuses to run unless you pass `--yes`.
 
-Delete a file, along with every resized copy, by URL or key:
+Run `bb --help` for the full list.
 
-```sh
-bun run delete https://bucket-brigade.lost-gradient.workers.dev/ac116eaace465637.png
-```
+Each file's key is the first 16 hex characters of its SHA-256 hash, plus its extension. Uploading the same file twice returns the same URL. A URL can only ever point to one set of bytes, so every response is sent with `Cache-Control: public, max-age=31536000, immutable`, and there's no update command: upload the new file to get a new URL.
 
-This deletes the objects from R2 and clears them from the Worker's edge cache. Browsers that already downloaded the file keep their copy until it expires, which can take up to a year.
+Uploading and listing run the `cf` CLI (`cf r2 objects put` and `cf r2 objects list`), so they use whatever Cloudflare account `cf` is signed into. There's no upload endpoint on the Worker. Deleting goes through the Worker's `DELETE` route, because only the Worker can purge its own cache. Browsers that already downloaded a file keep their copy until it expires, which can take up to a year.
+
+### Gallery
+
+`bb ui` starts a local server with `Bun.serve` at `http://127.0.0.1:4321` and opens it (`--port` to change the port, `--no-open` to skip opening it).
+
+- **Thumbnails:** every asset appears newest first. Images show as 640px thumbnails, and videos play on hover.
+- **Copying:** each image has a width dropdown, and you can copy either the URL or a Markdown embed.
+- **Default width:** this setting sets every dropdown at once, and is remembered between visits.
+- **Filtering:** the buttons at the top filter by images or videos.
+
+The first time the gallery shows an image, the Worker has to create its 640px thumbnail. After that, the thumbnail comes from R2 or the edge cache.
 
 ## Resizing images
 
@@ -65,19 +99,20 @@ cf r2 buckets create --name bucket-brigade
 cf deploy --secrets-file secrets.json   # {"DELETE_TOKEN": "<random hex>"}
 ```
 
-The scripts read these environment variables (Bun loads `.env` automatically):
+`bb` reads these environment variables. Anything not set in the environment comes from the project's `.env` file, wherever `bb` is run from:
 
 | Variable | Used by | Default |
 | --- | --- | --- |
-| `BUCKET_BRIGADE_URL` | `upload`, `delete` | `https://bucket-brigade.lost-gradient.workers.dev` |
-| `BUCKET_BRIGADE_BUCKET` | `upload` | `bucket-brigade` |
+| `BUCKET_BRIGADE_URL` | all commands | `https://bucket-brigade.lost-gradient.workers.dev` |
+| `BUCKET_BRIGADE_BUCKET` | `upload`, `list`, `info`, `ui` | `bucket-brigade` |
 | `BUCKET_BRIGADE_DELETE_TOKEN` | `delete` | none, required |
 
 ## Development
 
 ```sh
 bun run dev         # local Worker with simulated R2 at http://localhost:5173
-bun run typecheck   # regenerate binding types and run tsc
+bun run typecheck   # regenerate binding types and typecheck the Worker and the CLI
+bun run bb -- list  # run the CLI from source without linking it
 ```
 
 To put a test file in the local bucket, run `cf r2 objects put <key> --bucket-name bucket-brigade --file <path> --content-type <type> --local --persist-to .cloudflare/state`.
