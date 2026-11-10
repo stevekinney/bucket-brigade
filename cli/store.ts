@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 
 // Bun only auto-loads .env from the cwd, and `bb` runs from anywhere.
@@ -16,6 +16,12 @@ loadEnv();
 
 export const BASE_URL = (process.env.BUCKET_BRIGADE_URL ?? "https://bucket-brigade.lost-gradient.workers.dev").replace(/\/$/, "");
 export const BUCKET = process.env.BUCKET_BRIGADE_BUCKET ?? "bucket-brigade";
+export const ACCOUNT_ID = process.env.BUCKET_BRIGADE_ACCOUNT_ID ?? "1b27a6f6ca155c7e5ba264acbe2e9717";
+const PROFILE = process.env.BUCKET_BRIGADE_PROFILE;
+
+// The project's pinned cf, since list parsing depends on its output format; fall back to whatever is on PATH.
+const projectCf = join(import.meta.dir, "..", "node_modules", ".bin", "cf");
+const CF = existsSync(projectCf) ? projectCf : "cf";
 
 export interface Asset {
 	key: string;
@@ -35,13 +41,24 @@ interface RawObject {
 export class CommandError extends Error {}
 
 async function cf(args: string[]) {
-	const proc = Bun.spawn(["cf", ...args], { stdout: "pipe", stderr: "pipe" });
+	const command = [CF, ...args, ...(PROFILE ? ["--profile", PROFILE] : [])];
+	const proc = Bun.spawn(command, {
+		stdout: "pipe",
+		stderr: "pipe",
+		env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID },
+	});
 	const [stdout, stderr, code] = await Promise.all([
 		new Response(proc.stdout).text(),
 		new Response(proc.stderr).text(),
 		proc.exited,
 	]);
-	if (code !== 0) throw new CommandError(`cf ${args.slice(0, 3).join(" ")} failed:\n${stderr.trim() || stdout.trim()}`);
+	if (code !== 0) {
+		const output = stderr.trim() || stdout.trim();
+		const hint = /\b(401|403)\b|authenticat/i.test(output)
+			? `\n\ncf isn't authorized for account ${ACCOUNT_ID}. Run \`cf auth whoami\` to check which login it's using, sign in with \`cf auth login\`, or set CLOUDFLARE_API_TOKEN to a token with R2 read and write access.`
+			: "";
+		throw new CommandError(`cf ${args.slice(0, 3).join(" ")} failed:\n${output}${hint}`);
+	}
 	return { stdout, stderr };
 }
 

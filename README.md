@@ -91,13 +91,42 @@ Videos and other files ignore these parameters and return the original. They sup
 
 ## Setup
 
-The Worker is configured in `cloudflare.config.ts` and deployed with the [`cf` CLI](https://developers.cloudflare.com/cf/).
+### Using `bb` on a new machine
+
+The bucket and Worker already exist, so another machine only needs the CLI:
 
 ```sh
+git clone https://github.com/stevekinney/bucket-brigade.git
+cd bucket-brigade
 bun install
-cf r2 buckets create --name bucket-brigade
-cf deploy --secrets-file secrets.json   # {"DELETE_TOKEN": "<random hex>"}
+bun link
 ```
+
+`bun link` points `bb` at this clone. If you move the directory, run it again.
+
+`bb` uploads and lists through the `cf` CLI that `bun install` puts in `node_modules`, and always targets the Bucket Brigade account, whichever account `cf` would otherwise use. Pick one way to give it access:
+
+- **Sign in:** run `cf auth login` with the account that owns the bucket. If this machine already has a `cf` login for a different account, create a separate profile with `cf auth create <name>` and set `BUCKET_BRIGADE_PROFILE=<name>`.
+- **API token:** create an account API token with the *Workers R2 Storage: Edit* permission, scoped to this account, and set `CLOUDFLARE_API_TOKEN`. This is the narrower option for a machine that shouldn't hold a full login.
+
+If `cf` can't reach the account, `bb` says which account it tried and how to fix it.
+
+To delete, the machine also needs `BUCKET_BRIGADE_DELETE_TOKEN`. It isn't in the repository, so copy it from a password manager into `.env`. Every other command works without it.
+
+`bb open` and `bb ui` open a browser with `open` on macOS, `xdg-open` on Linux, and `start` on Windows.
+
+### Deploying the Worker
+
+You only need this to change the Worker itself. It's configured in `cloudflare.config.ts` and deployed with the [`cf` CLI](https://developers.cloudflare.com/cf/):
+
+```sh
+cf r2 buckets create --name bucket-brigade   # once per account
+cf deploy --secrets-file secrets.json        # {"DELETE_TOKEN": "<random hex>"}
+```
+
+`DELETE_TOKEN` persists across deploys, so later deploys can leave off `--secrets-file`. To rotate it, deploy with a new value and update `BUCKET_BRIGADE_DELETE_TOKEN` everywhere `bb` runs.
+
+### Configuration
 
 `bb` reads these environment variables. Anything not set in the environment comes from the project's `.env` file, wherever `bb` is run from:
 
@@ -105,7 +134,10 @@ cf deploy --secrets-file secrets.json   # {"DELETE_TOKEN": "<random hex>"}
 | --- | --- | --- |
 | `BUCKET_BRIGADE_URL` | all commands | `https://bucket-brigade.lost-gradient.workers.dev` |
 | `BUCKET_BRIGADE_BUCKET` | `upload`, `list`, `info`, `ui` | `bucket-brigade` |
-| `BUCKET_BRIGADE_DELETE_TOKEN` | `delete` | none, required |
+| `BUCKET_BRIGADE_ACCOUNT_ID` | `upload`, `list`, `info`, `ui` | The Lost Gradient account |
+| `BUCKET_BRIGADE_PROFILE` | `upload`, `list`, `info`, `ui` | `cf`'s active profile |
+| `CLOUDFLARE_API_TOKEN` | `upload`, `list`, `info`, `ui` | none; uses the `cf` login |
+| `BUCKET_BRIGADE_DELETE_TOKEN` | `delete` | none, required to delete |
 
 ## Development
 

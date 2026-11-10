@@ -89,6 +89,20 @@ function format(key: string, contentType: string | undefined, options: VariantOp
 	return url === original ? `![${alt}](${url})` : `[![${alt}](${url})](${original})`;
 }
 
+function openInBrowser(url: string) {
+	const command =
+		process.platform === "darwin"
+			? ["open", url]
+			: process.platform === "win32"
+				? ["cmd", "/c", "start", "", url]
+				: ["xdg-open", url];
+	try {
+		Bun.spawn(command, { stdout: "ignore", stderr: "ignore" });
+	} catch {
+		console.error(`Couldn't open a browser; visit ${url}`);
+	}
+}
+
 const formatSize = (bytes: number) => {
 	const units = ["B", "KB", "MB", "GB"];
 	let value = bytes;
@@ -171,7 +185,7 @@ const commands: Record<string, () => Promise<void>> = {
 
 	async open() {
 		requireArgs(1, "open <key|url>");
-		Bun.spawn(["open", variantUrl(BASE_URL, toKey(args[0]), resizeOptions())]);
+		openInBrowser(variantUrl(BASE_URL, toKey(args[0]), resizeOptions()));
 	},
 
 	async delete() {
@@ -189,7 +203,7 @@ const commands: Record<string, () => Promise<void>> = {
 		const { serve } = await import("./ui/server.ts");
 		const server = serve(Number(values.port ?? 9182));
 		console.log(`Gallery running at ${link(server.url.toString())} (Ctrl+C to stop)`);
-		if (!values["no-open"]) Bun.spawn(["open", server.url.toString()]);
+		if (!values["no-open"]) openInBrowser(server.url.toString());
 	},
 };
 
