@@ -9,6 +9,7 @@
 	--border: #e2e2dc;
 	--accent-text: #b0128a;
 	--radius: 16px;
+	--danger: #c8102e;
 	color-scheme: light;
 }
 
@@ -21,6 +22,7 @@
 		--muted: #a1a1aa;
 		--border: #2e2e34;
 		--accent-text: #ff7bd8;
+		--danger: #ff6b7d;
 		color-scheme: dark;
 	}
 }
@@ -114,6 +116,7 @@ main {
 }
 
 .card {
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	background: var(--surface);
@@ -176,7 +179,7 @@ main {
 	padding: 5px 12px;
 }
 
-.actions .copy {
+.primary {
 	background: var(--magenta);
 	border-color: var(--magenta);
 	color: #fff;
@@ -202,5 +205,189 @@ a:focus-visible {
 	}
 	main {
 		padding: 0 16px 32px;
+	}
+}
+
+.title-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px 20px;
+	align-items: center;
+	justify-content: space-between;
+}
+
+.title-row .primary {
+	padding: 10px 22px;
+	font-size: 16px;
+}
+
+.danger {
+	background: var(--danger);
+	border-color: var(--danger);
+	color: #fff;
+	font-weight: 600;
+}
+
+.danger-quiet {
+	margin-left: auto;
+	border-color: transparent;
+	background: transparent;
+	color: var(--danger);
+}
+
+.danger-quiet:hover {
+	border-color: var(--danger);
+}
+
+.select {
+	position: absolute;
+	top: 10px;
+	left: 10px;
+	z-index: 1;
+	display: grid;
+	place-items: center;
+	width: 32px;
+	height: 32px;
+	border-radius: 10px;
+	background: color-mix(in srgb, var(--surface) 85%, transparent);
+	box-shadow: 0 1px 4px rgb(0 0 0 / 0.2);
+	cursor: pointer;
+	opacity: 0;
+	transition: opacity 120ms;
+}
+
+.card:hover .select,
+.card[data-selected="true"] .select,
+.select:focus-within,
+body:has(.selection-bar:not([hidden])) .select {
+	opacity: 1;
+}
+
+.select-box {
+	width: 18px;
+	height: 18px;
+	margin: 0;
+	accent-color: var(--magenta);
+	cursor: pointer;
+}
+
+.card[data-fresh="true"] {
+	border-color: var(--chartreuse);
+	box-shadow: 0 0 0 3px var(--chartreuse);
+}
+
+.card[data-selected="true"] {
+	border-color: var(--magenta);
+	box-shadow: 0 0 0 2px var(--magenta);
+}
+
+.card[data-busy="true"] {
+	opacity: 0.4;
+	pointer-events: none;
+}
+
+.selection-bar {
+	position: sticky;
+	bottom: 16px;
+	z-index: 2;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	align-items: center;
+	width: fit-content;
+	max-width: calc(100% - 32px);
+	margin: 0 auto 24px;
+	padding: 8px 8px 8px 18px;
+	border-radius: 999px;
+	background: var(--surface);
+	border: 1px solid var(--border);
+	box-shadow: 0 8px 30px rgb(0 0 0 / 0.18);
+}
+
+.selection-bar[hidden],
+.drop-overlay[hidden],
+.toast[hidden] {
+	display: none;
+}
+
+#selection-count {
+	font-weight: 600;
+	margin-right: 4px;
+}
+
+.drop-overlay {
+	position: fixed;
+	inset: 12px;
+	z-index: 10;
+	display: grid;
+	place-items: center;
+	border: 3px dashed var(--magenta);
+	border-radius: 24px;
+	background: color-mix(in srgb, var(--chartreuse) 35%, var(--bg));
+	color: #18181b;
+	font: 600 2rem "Clash Grotesk", "Inter Tight", system-ui, sans-serif;
+	pointer-events: none;
+}
+
+.toast {
+	position: fixed;
+	top: 16px;
+	left: 50%;
+	z-index: 11;
+	transform: translateX(-50%);
+	max-width: min(640px, calc(100% - 32px));
+	padding: 10px 18px;
+	border-radius: 14px;
+	background: var(--text);
+	color: var(--bg);
+	box-shadow: 0 8px 30px rgb(0 0 0 / 0.2);
+}
+
+.toast[data-tone="error"] {
+	background: var(--danger);
+	color: #fff;
+}
+
+dialog {
+	max-width: min(440px, calc(100% - 32px));
+	padding: 24px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface);
+	color: var(--text);
+}
+
+dialog::backdrop {
+	background: rgb(0 0 0 / 0.45);
+}
+
+dialog h2 {
+	margin: 0 0 8px;
+	font: 600 1.5rem "Clash Grotesk", "Inter Tight", system-ui, sans-serif;
+}
+
+dialog p {
+	margin: 0 0 20px;
+	color: var(--muted);
+}
+
+.dialog-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
+.visually-hidden {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+
+@media (hover: none) {
+	.select {
+		opacity: 1;
 	}
 }

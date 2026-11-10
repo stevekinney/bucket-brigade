@@ -1,6 +1,6 @@
 # Bucket Brigade
 
-Bucket Brigade gives screenshots and screen recordings a permanent, shareable URL. Files live in a Cloudflare R2 bucket, a Worker serves them at `https://bucket-brigade.lost-gradient.workers.dev`, and images can be resized with query parameters. Each resized copy is saved back to R2 the first time someone asks for it, so it's never computed twice.
+Bucket Brigade gives screenshots and screen recordings a permanent, shareable URL. Files live in a Cloudflare R2 bucket, a Worker serves them from `workers.dev`, and images can be resized with query parameters. Each resized copy is saved back to R2 the first time someone asks for it, so it's never computed twice.
 
 ## The `bb` CLI
 
@@ -23,12 +23,12 @@ bun link
 
 ```sh
 bb upload screenshot.png recording.mp4
-# https://bucket-brigade.lost-gradient.workers.dev/ac116eaace465637.png
-# https://bucket-brigade.lost-gradient.workers.dev/2b6429c9e34e912f.mp4
+# https://bucket-brigade.example.workers.dev/ac116eaace465637.png
+# https://bucket-brigade.example.workers.dev/2b6429c9e34e912f.mp4
 
 bb url ac116eaace465637.png --width 1000
 # width 1000 snaps to 1280
-# https://bucket-brigade.lost-gradient.workers.dev/ac116eaace465637.png?w=1280
+# https://bucket-brigade.example.workers.dev/ac116eaace465637.png?w=1280
 
 bb upload screenshot.png --width 1280 --markdown
 # [![screenshot](…/ac116eaace465637.png?w=1280)](…/ac116eaace465637.png)
@@ -45,7 +45,7 @@ Run `bb --help` for the full list.
 
 Each file's key is the first 16 hex characters of its SHA-256 hash, plus its extension. Uploading the same file twice returns the same URL. A URL can only ever point to one set of bytes, so every response is sent with `Cache-Control: public, max-age=31536000, immutable`, and there's no update command: upload the new file to get a new URL.
 
-Uploading and listing run the `cf` CLI (`cf r2 objects put` and `cf r2 objects list`), so they use whatever Cloudflare account `cf` is signed into. There's no upload endpoint on the Worker. Deleting goes through the Worker's `DELETE` route, because only the Worker can purge its own cache. Browsers that already downloaded a file keep their copy until it expires, which can take up to a year.
+Uploading, listing, and deleting all run the `cf` CLI, so access to the bucket is exactly access to the Cloudflare account. The Worker has no upload endpoint and no secrets. After `cf` deletes an original, `bb` calls the Worker's `DELETE` route to remove its resized copies and purge the edge cache, because only the Worker can purge its own cache. Browsers that already downloaded a file keep their copy until it expires, which can take up to a year.
 
 ### Gallery
 
@@ -55,6 +55,10 @@ Uploading and listing run the `cf` CLI (`cf r2 objects put` and `cf r2 objects l
 - **Copying:** each image has a width dropdown, and you can copy either the URL or a Markdown embed.
 - **Default width:** this setting sets every dropdown at once, and is remembered between visits.
 - **Filtering:** the buttons at the top filter by images or videos.
+- **Uploading:** use the Upload button, drop files anywhere on the page, or paste a screenshot with Cmd+V. New uploads are highlighted, and when you upload a single file its URL goes straight to your clipboard.
+- **Deleting:** each card has a Delete button. To delete several at once, check the box in a card's corner, then use the bar at the bottom ("Select all" selects everything the current filter shows). Every delete asks for confirmation first.
+
+The gallery server uploads and deletes with your `cf` login. It only accepts those requests from the gallery page itself, so other websites can't trigger them through `localhost`. It runs at most four `cf` operations at once.
 
 The first time the gallery shows an image, the Worker has to create its 640px thumbnail. After that, the thumbnail comes from R2 or the edge cache.
 
@@ -73,7 +77,7 @@ Add query parameters to any PNG, JPEG, WebP, AVIF, or GIF URL:
 Widths and heights snap up to 64, 128, 256, 320, 480, 640, 800, 960, 1280, 1600, 1920, 2560, 3200, or 3840. The URLs are public, so this list caps how many resized copies anyone can create (each one costs a transform and storage), and URLs that ask for nearly the same size share one copy.
 
 ```markdown
-[![Alt text](https://bucket-brigade.lost-gradient.workers.dev/ac116eaace465637.png?w=1280)](https://bucket-brigade.lost-gradient.workers.dev/ac116eaace465637.png)
+[![Alt text](https://bucket-brigade.example.workers.dev/ac116eaace465637.png?w=1280)](https://bucket-brigade.example.workers.dev/ac116eaace465637.png)
 ```
 
 Videos and other files ignore these parameters and return the original. They support HTTP Range requests, so browsers can seek in a video.
@@ -87,7 +91,7 @@ Videos and other files ignore these parameters and return the original. They sup
 - **Caching:** the Worker has [Workers Cache](https://developers.cloudflare.com/workers/cache/) turned on, so repeat requests are served from the edge without running the Worker.
   - Every response carries a `Cache-Tag` of `asset-<key>`, and `DELETE` purges by that tag and by path prefix.
   - Cached copies are reused across deploys, which is safe because content never changes under a key.
-- **Deleting:** `DELETE /<key>` requires `Authorization: Bearer <DELETE_TOKEN>`.
+- **Deleting:** `DELETE /<key>` needs no credentials. It returns `409` while the original still exists in R2, so it can only clean up after an original that someone with `cf` access already deleted.
 
 ## Setup
 
@@ -100,18 +104,17 @@ git clone https://github.com/stevekinney/bucket-brigade.git
 cd bucket-brigade
 bun install
 bun link
+cp .env.example .env   # then edit it for your deployment
 ```
 
 `bun link` points `bb` at this clone. If you move the directory, run it again.
 
-`bb` uploads and lists through the `cf` CLI that `bun install` puts in `node_modules`, and always targets the Bucket Brigade account, whichever account `cf` would otherwise use. Pick one way to give it access:
+`bb` uploads, lists, and deletes through the `cf` CLI that `bun install` puts in `node_modules`, and always targets the account in `BUCKET_BRIGADE_ACCOUNT_ID`, whichever account `cf` would otherwise use. Pick one way to give it access:
 
 - **Sign in:** run `cf auth login` with the account that owns the bucket. If this machine already has a `cf` login for a different account, create a separate profile with `cf auth create <name>` and set `BUCKET_BRIGADE_PROFILE=<name>`.
 - **API token:** create an account API token with the *Workers R2 Storage: Edit* permission, scoped to this account, and set `CLOUDFLARE_API_TOKEN`. This is the narrower option for a machine that shouldn't hold a full login.
 
 If `cf` can't reach the account, `bb` says which account it tried and how to fix it.
-
-To delete, the machine also needs `BUCKET_BRIGADE_DELETE_TOKEN`. It isn't in the repository, so copy it from a password manager into `.env`. Every other command works without it.
 
 `bb open` and `bb ui` open a browser with `open` on macOS, `xdg-open` on Linux, and `start` on Windows.
 
@@ -121,23 +124,29 @@ You only need this to change the Worker itself. It's configured in `cloudflare.c
 
 ```sh
 cf r2 buckets create --name bucket-brigade   # once per account
-cf deploy --secrets-file secrets.json        # {"DELETE_TOKEN": "<random hex>"}
+cf deploy
 ```
 
-`DELETE_TOKEN` persists across deploys, so later deploys can leave off `--secrets-file`. To rotate it, deploy with a new value and update `BUCKET_BRIGADE_DELETE_TOKEN` everywhere `bb` runs.
+`cf deploy` reads `BUCKET_BRIGADE_BUCKET` and the optional `BUCKET_BRIGADE_WORKER` from `.env` to name the R2 binding and the Worker.
 
 ### Configuration
 
-`bb` reads these environment variables. Anything not set in the environment comes from the project's `.env` file, wherever `bb` is run from:
+`bb` reads these environment variables. Anything not set in the environment comes from the project's `.env` file, wherever `bb` is run from. Start from the committed example:
+
+```sh
+cp .env.example .env
+```
+
+The `cf`-backed commands are `upload`, `list`, `info`, `delete`, and `ui`. `url` and `open` only need `BUCKET_BRIGADE_URL`.
 
 | Variable | Used by | Default |
 | --- | --- | --- |
-| `BUCKET_BRIGADE_URL` | all commands | `https://bucket-brigade.lost-gradient.workers.dev` |
-| `BUCKET_BRIGADE_BUCKET` | `upload`, `list`, `info`, `ui` | `bucket-brigade` |
-| `BUCKET_BRIGADE_ACCOUNT_ID` | `upload`, `list`, `info`, `ui` | The Lost Gradient account |
-| `BUCKET_BRIGADE_PROFILE` | `upload`, `list`, `info`, `ui` | `cf`'s active profile |
-| `CLOUDFLARE_API_TOKEN` | `upload`, `list`, `info`, `ui` | none; uses the `cf` login |
-| `BUCKET_BRIGADE_DELETE_TOKEN` | `delete` | none, required to delete |
+| `BUCKET_BRIGADE_URL` | all commands | required |
+| `BUCKET_BRIGADE_BUCKET` | `cf`-backed commands, `cf deploy` | required |
+| `BUCKET_BRIGADE_ACCOUNT_ID` | `cf`-backed commands | required |
+| `BUCKET_BRIGADE_WORKER` | `cf deploy` | `bucket-brigade` |
+| `BUCKET_BRIGADE_PROFILE` | `cf`-backed commands | `cf`'s active profile |
+| `CLOUDFLARE_API_TOKEN` | `cf`-backed commands | none; uses the `cf` login |
 
 ## Development
 

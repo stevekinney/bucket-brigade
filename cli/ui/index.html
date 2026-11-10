@@ -11,7 +11,11 @@
 	</head>
 	<body>
 		<header>
-			<h1>Bucket Brigade</h1>
+			<div class="title-row">
+				<h1>Bucket Brigade</h1>
+				<button type="button" id="upload" class="primary">Upload</button>
+				<input type="file" id="file-input" multiple accept="image/*,video/*" hidden />
+			</div>
 			<p id="summary">Loading assets…</p>
 			<div class="controls">
 				<div class="filters" role="group" aria-label="Filter by type">
@@ -25,17 +29,48 @@
 				</label>
 			</div>
 		</header>
+
 		<main id="gallery" aria-live="polite"></main>
+
+		<div id="selection-bar" class="selection-bar" hidden>
+			<span id="selection-count"></span>
+			<button type="button" id="select-all">Select all</button>
+			<button type="button" id="clear-selection">Clear</button>
+			<button type="button" id="delete-selected" class="danger">Delete</button>
+		</div>
+
+		<div id="drop-overlay" class="drop-overlay" hidden>Drop to upload</div>
+		<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+		<dialog id="confirm-delete">
+			<form method="dialog">
+				<h2>Delete <span id="confirm-count"></span>?</h2>
+				<p>
+					Each file and its resized copies are removed from R2 and purged from the edge cache, so the links stop working.
+					Anyone who already downloaded a file keeps their copy.
+				</p>
+				<div class="dialog-actions">
+					<button value="cancel" autofocus>Cancel</button>
+					<button value="confirm" class="danger">Delete</button>
+				</div>
+			</form>
+		</dialog>
+
 		<template id="card">
 			<article class="card">
+				<label class="select">
+					<input type="checkbox" class="select-box" />
+					<span class="visually-hidden">Select</span>
+				</label>
 				<a class="preview" target="_blank" rel="noopener"></a>
 				<div class="details">
 					<div class="meta"><span class="date"></span><span class="size"></span></div>
 					<code class="url"></code>
 					<div class="actions">
 						<select class="width" aria-label="Width"></select>
-						<button type="button" class="copy">Copy URL</button>
+						<button type="button" class="copy primary">Copy URL</button>
 						<button type="button" class="copy-markdown">Markdown</button>
+						<button type="button" class="delete danger-quiet" aria-label="Delete">Delete</button>
 					</div>
 				</div>
 			</article>

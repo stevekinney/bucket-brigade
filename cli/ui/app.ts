@@ -4,30 +4,42 @@ import type { Asset } from "../store.ts";
 // One thumbnail size everywhere, so the gallery mints at most one resized copy per image.
 const THUMBNAIL_WIDTH = 640;
 
-const gallery = document.querySelector<HTMLElement>("#gallery")!;
-const summary = document.querySelector<HTMLElement>("#summary")!;
-const defaultWidth = document.querySelector<HTMLSelectElement>("#default-width")!;
-const template = document.querySelector<HTMLTemplateElement>("#card")!;
+const $ = <T extends Element = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
 
-const { baseUrl, sizes, assets } = (await (await fetch("/api/assets")).json()) as {
-	baseUrl: string;
-	sizes: number[];
-	assets: Asset[];
-};
+const gallery = $("#gallery");
+const summary = $("#summary");
+const defaultWidth = $<HTMLSelectElement>("#default-width");
+const template = $<HTMLTemplateElement>("#card");
+const fileInput = $<HTMLInputElement>("#file-input");
+const selectionBar = $("#selection-bar");
+const confirmDialog = $<HTMLDialogElement>("#confirm-delete");
+const toast = $("#toast");
+const dropOverlay = $("#drop-overlay");
+
+let baseUrl = "";
+let sizes: number[] = [];
+let filter = "all";
+const selected = new Set<string>();
 
 const widthOptions = () =>
 	[`<option value="">Original</option>`, ...sizes.map((size) => `<option value="${size}">${size}px</option>`)].join("");
-
-defaultWidth.innerHTML = widthOptions();
-try {
-	defaultWidth.value = localStorage.getItem("bb:width") ?? "";
-} catch {}
 
 const formatSize = (bytes: number) =>
 	bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(0)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
 const formatDate = (iso: string) =>
 	new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+function notify(message: string, tone: "info" | "error" = "info") {
+	toast.textContent = message;
+	toast.dataset.tone = tone;
+	toast.hidden = false;
+	clearTimeout(toastTimer);
+	toastTimer = setTimeout(() => (toast.hidden = true), tone === "error" ? 8000 : 3000);
+}
 
 async function copy(button: HTMLButtonElement, text: string) {
 	await navigator.clipboard.writeText(text);
@@ -40,11 +52,23 @@ async function copy(button: HTMLButtonElement, text: string) {
 	}, 1200);
 }
 
-function render(asset: Asset) {
+function confirmDelete(count: number) {
+	$("#confirm-count").textContent = plural(count, "asset");
+	confirmDialog.returnValue = "";
+	confirmDialog.showModal();
+	return new Promise<boolean>((resolve) => {
+		confirmDialog.addEventListener("close", () => resolve(confirmDialog.returnValue === "confirm"), { once: true });
+	});
+}
+
+function render(asset: Asset, fresh: boolean) {
 	const card = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
 	const isImage = TRANSFORMABLE.has(asset.contentType);
 	const isVideo = asset.contentType.startsWith("video/");
+	card.dataset.key = asset.key;
 	card.dataset.kind = isImage ? "image" : isVideo ? "video" : "other";
+	if (fresh) card.dataset.fresh = "true";
+	card.hidden = filter !== "all" && card.dataset.kind !== filter;
 
 	const preview = card.querySelector<HTMLAnchorElement>(".preview")!;
 	preview.href = asset.url;
@@ -69,6 +93,15 @@ function render(asset: Asset) {
 
 	card.querySelector(".date")!.textContent = formatDate(asset.uploaded);
 	card.querySelector(".size")!.textContent = formatSize(asset.size);
+
+	const checkbox = card.querySelector<HTMLInputElement>(".select-box")!;
+	checkbox.checked = selected.has(asset.key);
+	checkbox.setAttribute("aria-label", `Select ${asset.key}`);
+	checkbox.addEventListener("change", () => {
+		if (checkbox.checked) selected.add(asset.key);
+		else selected.delete(asset.key);
+		updateSelection();
+	});
 
 	const urlLabel = card.querySelector<HTMLElement>(".url")!;
 	const width = card.querySelector<HTMLSelectElement>(".width")!;
@@ -100,12 +133,130 @@ function render(asset: Asset) {
 				: `[![${asset.key}](${url})](${asset.url})`;
 		copy(event.currentTarget as HTMLButtonElement, markdown);
 	});
+	const deleteButton = card.querySelector<HTMLButtonElement>(".delete")!;
+	deleteButton.setAttribute("aria-label", `Delete ${asset.key}`);
+	deleteButton.addEventListener("click", () => remove([asset.key]));
 
 	return card;
 }
 
-gallery.replaceChildren(...assets.map(render));
-summary.textContent = `${assets.length} asset${assets.length === 1 ? "" : "s"}, newest first`;
+async function load(fresh: Set<string> = new Set()) {
+	const response = await fetch("/api/assets");
+	if (!response.ok) return notify(`Couldn't load assets: ${await response.text()}`, "error");
+	const data = (await response.json()) as { baseUrl: string; sizes: number[]; assets: Asset[] };
+	if (!sizes.length) {
+		sizes = data.sizes;
+		defaultWidth.innerHTML = widthOptions();
+		try {
+			defaultWidth.value = localStorage.getItem("bb:width") ?? "";
+		} catch {}
+	}
+	baseUrl = data.baseUrl;
+
+	const keys = new Set(data.assets.map((asset) => asset.key));
+	for (const key of selected) if (!keys.has(key)) selected.delete(key);
+
+	gallery.replaceChildren(...data.assets.map((asset) => render(asset, fresh.has(asset.key))));
+	summary.textContent = `${plural(data.assets.length, "asset")}, newest first. Drop files anywhere or paste a screenshot to upload.`;
+	updateSelection();
+}
+
+function updateSelection() {
+	selectionBar.hidden = selected.size === 0;
+	$("#selection-count").textContent = `${selected.size} selected`;
+	for (const card of gallery.querySelectorAll<HTMLElement>(".card")) {
+		card.dataset.selected = String(selected.has(card.dataset.key!));
+	}
+}
+
+async function upload(files: File[]) {
+	if (files.length === 0) return;
+	notify(`Uploading ${plural(files.length, "file")}…`);
+	const form = new FormData();
+	for (const file of files) form.append("files", file, file.name);
+
+	const response = await fetch("/api/assets", { method: "POST", body: form });
+	if (!response.ok) return notify(`Upload failed: ${await response.text()}`, "error");
+	const { results } = (await response.json()) as { results: { name: string; key?: string; url?: string; error?: string }[] };
+
+	const failed = results.filter((result) => result.error);
+	const uploaded = results.filter((result) => result.key);
+	await load(new Set(uploaded.map((result) => result.key!)));
+
+	if (failed.length) {
+		notify(`Couldn't upload ${failed.map((result) => `${result.name}: ${result.error}`).join("; ")}`, "error");
+	} else if (uploaded.length === 1) {
+		await navigator.clipboard.writeText(uploaded[0].url!).catch(() => {});
+		notify("Uploaded, and copied the URL");
+	} else {
+		notify(`Uploaded ${plural(uploaded.length, "file")}`);
+	}
+}
+
+async function remove(keys: string[]) {
+	if (!(await confirmDelete(keys.length))) return;
+	for (const key of keys) gallery.querySelector(`[data-key="${CSS.escape(key)}"]`)?.setAttribute("data-busy", "true");
+	notify(`Deleting ${plural(keys.length, "asset")}…`);
+
+	const response = await fetch("/api/assets", {
+		method: "DELETE",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({ keys }),
+	});
+	if (!response.ok) {
+		await load();
+		return notify(`Delete failed: ${await response.text()}`, "error");
+	}
+	const { results } = (await response.json()) as { results: { key: string; error?: string }[] };
+	for (const result of results) if (!result.error) selected.delete(result.key);
+	await load();
+
+	const failed = results.filter((result) => result.error);
+	if (failed.length) notify(`Couldn't delete ${failed.map((result) => `${result.key}: ${result.error}`).join("; ")}`, "error");
+	else notify(`Deleted ${plural(results.length, "asset")}`);
+}
+
+$("#upload").addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => {
+	upload([...(fileInput.files ?? [])]);
+	fileInput.value = "";
+});
+
+let dragDepth = 0;
+window.addEventListener("dragenter", (event) => {
+	if (!event.dataTransfer?.types.includes("Files")) return;
+	dragDepth++;
+	dropOverlay.hidden = false;
+});
+window.addEventListener("dragleave", () => {
+	if (--dragDepth <= 0) {
+		dragDepth = 0;
+		dropOverlay.hidden = true;
+	}
+});
+window.addEventListener("dragover", (event) => event.preventDefault());
+window.addEventListener("drop", (event) => {
+	event.preventDefault();
+	dragDepth = 0;
+	dropOverlay.hidden = true;
+	upload([...(event.dataTransfer?.files ?? [])]);
+});
+window.addEventListener("paste", (event) => {
+	const files = [...(event.clipboardData?.files ?? [])];
+	if (files.length) upload(files);
+});
+
+$("#select-all").addEventListener("click", () => {
+	for (const card of gallery.querySelectorAll<HTMLElement>(".card:not([hidden])")) selected.add(card.dataset.key!);
+	for (const box of gallery.querySelectorAll<HTMLInputElement>(".card:not([hidden]) .select-box")) box.checked = true;
+	updateSelection();
+});
+$("#clear-selection").addEventListener("click", () => {
+	selected.clear();
+	for (const box of gallery.querySelectorAll<HTMLInputElement>(".select-box")) box.checked = false;
+	updateSelection();
+});
+$("#delete-selected").addEventListener("click", () => remove([...selected]));
 
 defaultWidth.addEventListener("change", () => {
 	try {
@@ -119,10 +270,12 @@ defaultWidth.addEventListener("change", () => {
 
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-filter]")) {
 	button.addEventListener("click", () => {
-		const filter = button.dataset.filter;
+		filter = button.dataset.filter ?? "all";
 		for (const other of document.querySelectorAll("[data-filter]")) other.setAttribute("aria-pressed", String(other === button));
 		for (const card of gallery.querySelectorAll<HTMLElement>(".card")) {
 			card.hidden = filter !== "all" && card.dataset.kind !== filter;
 		}
 	});
 }
+
+await load();

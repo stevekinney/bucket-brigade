@@ -38,27 +38,20 @@ const variantKey = (key: string, v: Variant) => {
 // Every response for an asset, original or variant, carries the same tag so one purge clears them all.
 const cacheTag = (key: string) => `asset-${key}`;
 
-function timingSafeEqual(a: string, b: string) {
-	const encoder = new TextEncoder();
-	const left = encoder.encode(a);
-	const right = encoder.encode(b);
-	return left.byteLength === right.byteLength && crypto.subtle.timingSafeEqual(left, right);
-}
-
-async function deleteAsset(key: string, request: Request, ctx: ExecutionContext) {
-	const token = request.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
-	if (!env.DELETE_TOKEN || !timingSafeEqual(token, env.DELETE_TOKEN)) {
-		return new Response("Unauthorized", { status: 401 });
+// Unauthenticated on purpose: it only cleans up after an original that `cf` (and its login) already deleted.
+async function cleanUpAsset(key: string, ctx: ExecutionContext) {
+	if (await env.BUCKET.head(key)) {
+		return new Response("Delete the original from R2 first", { status: 409 });
 	}
 
-	const keys = [key];
+	const variants: string[] = [];
 	let cursor: string | undefined;
 	do {
 		const page = await env.BUCKET.list({ prefix: `variants/${key}/`, cursor });
-		keys.push(...page.objects.map((object) => object.key));
+		variants.push(...page.objects.map((object) => object.key));
 		cursor = page.truncated ? page.cursor : undefined;
 	} while (cursor);
-	await env.BUCKET.delete(keys);
+	for (let i = 0; i < variants.length; i += 1000) await env.BUCKET.delete(variants.slice(i, i + 1000));
 
 	// Path prefix also catches entries cached before responses carried a Cache-Tag.
 	const purge = (await ctx.cache?.purge({ tags: [cacheTag(key)], pathPrefixes: [`/${key}`] })) ?? {
@@ -66,7 +59,7 @@ async function deleteAsset(key: string, request: Request, ctx: ExecutionContext)
 		errors: [{ code: 0, message: "Workers Cache is unavailable" }],
 	};
 
-	return Response.json({ deleted: keys, purged: purge.success, errors: purge.errors }, { status: purge.success ? 200 : 502 });
+	return Response.json({ variants, purged: purge.success, errors: purge.errors }, { status: purge.success ? 200 : 502 });
 }
 
 function respond(key: string, object: R2Object | R2ObjectBody, request: Request): Response {
@@ -132,7 +125,7 @@ export default {
 		const key = decodeURIComponent(url.pathname.slice(1));
 		if (!key || key.includes("/")) return new Response("Not found", { status: 404 });
 
-		if (request.method === "DELETE") return deleteAsset(key, request, ctx);
+		if (request.method === "DELETE") return cleanUpAsset(key, ctx);
 
 		const variant = parseVariant(url.searchParams);
 		if (variant) return serveVariant(key, variant, request, ctx);

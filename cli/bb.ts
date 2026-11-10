@@ -2,7 +2,7 @@
 import { basename, extname } from "node:path";
 import { parseArgs } from "node:util";
 import { FITS, FORMATS, SIZES, snap, TRANSFORMABLE, type VariantOptions, variantUrl } from "../src/shared.ts";
-import { BASE_URL, CommandError, deleteAsset, getAsset, listAssets, toKey, uploadFile } from "./store.ts";
+import { CommandError, config, deleteAsset, getAsset, listAssets, toKey, uploadFile } from "./store.ts";
 
 const HELP = `bb — Bucket Brigade: shareable links for screenshots and videos
 
@@ -82,8 +82,8 @@ function resizeOptions(): VariantOptions {
 
 function format(key: string, contentType: string | undefined, options: VariantOptions, alt = key) {
 	const isImage = !contentType || TRANSFORMABLE.has(contentType) || /\.(png|jpe?g|webp|avif|gif)$/i.test(key);
-	const original = `${BASE_URL}/${key}`;
-	const url = isImage ? variantUrl(BASE_URL, key, options) : original;
+	const original = `${config.baseUrl}/${key}`;
+	const url = isImage ? variantUrl(config.baseUrl, key, options) : original;
 	if (!values.markdown) return url;
 	if (!isImage) return `[${alt}](${original})`;
 	return url === original ? `![${alt}](${url})` : `[![${alt}](${url})](${original})`;
@@ -185,7 +185,7 @@ const commands: Record<string, () => Promise<void>> = {
 
 	async open() {
 		requireArgs(1, "open <key|url>");
-		openInBrowser(variantUrl(BASE_URL, toKey(args[0]), resizeOptions()));
+		openInBrowser(variantUrl(config.baseUrl, toKey(args[0]), resizeOptions()));
 	},
 
 	async delete() {
@@ -194,7 +194,7 @@ const commands: Record<string, () => Promise<void>> = {
 		if (!(await confirm(`Delete ${keys.join(", ")} and every resized copy?`))) return console.error("Cancelled.");
 		for (const key of keys) {
 			const result = await deleteAsset(key);
-			const copies = result.deleted.length - 1;
+			const copies = result.variants.length;
 			console.log(`Deleted ${key}${copies > 0 ? ` and ${copies} resized ${copies === 1 ? "copy" : "copies"}` : ""}`);
 		}
 	},
