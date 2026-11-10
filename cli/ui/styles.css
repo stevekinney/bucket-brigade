@@ -10,6 +10,7 @@
 	--accent-text: #b0128a;
 	--radius: 16px;
 	--danger: #c8102e;
+	--chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b6b73' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 	color-scheme: light;
 }
 
@@ -23,6 +24,7 @@
 		--border: #2e2e34;
 		--accent-text: #ff7bd8;
 		--danger: #ff6b7d;
+		--chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
 		color-scheme: dark;
 	}
 }
@@ -86,6 +88,12 @@ select {
 	background: var(--surface);
 	padding: 6px 14px;
 	cursor: pointer;
+}
+
+select {
+	appearance: none;
+	padding-right: 34px;
+	background: var(--surface) var(--chevron) no-repeat right 12px center / 14px;
 }
 
 .filters button {
@@ -176,11 +184,20 @@ main {
 	justify-content: end;
 }
 
+.actions select {
+	padding-left: 14px;
+	padding-right: 34px;
+}
+
 .actions .icon {
 	display: grid;
 	place-items: center;
-	width: 34px;
+	width: 32px;
 	padding: 0;
+}
+
+.actions > * {
+	height: 32px;
 }
 
 .actions button,
