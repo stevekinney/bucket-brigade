@@ -28,7 +28,7 @@ Other flags
       --type <image|video>    Only show this kind of asset (list)
       --json                  Print JSON (list, info, upload)
   -y, --yes                   Skip the delete confirmation
-  -p, --port <port>           Port for the gallery (ui), defaults to 4321
+  -p, --port <port>           Port for the gallery (ui), defaults to 9182
       --no-open               Don't open the gallery in a browser (ui)
 
 Assets are keyed by a hash of their contents, so there's no update: upload the new file to get a new URL.`;
@@ -187,7 +187,7 @@ const commands: Record<string, () => Promise<void>> = {
 
 	async ui() {
 		const { serve } = await import("./ui/server.ts");
-		const server = serve(Number(values.port ?? 4321));
+		const server = serve(Number(values.port ?? 9182));
 		console.log(`Gallery running at ${link(server.url.toString())} (Ctrl+C to stop)`);
 		if (!values["no-open"]) Bun.spawn(["open", server.url.toString()]);
 	},

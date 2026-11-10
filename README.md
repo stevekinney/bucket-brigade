@@ -49,7 +49,7 @@ Uploading and listing run the `cf` CLI (`cf r2 objects put` and `cf r2 objects l
 
 ### Gallery
 
-`bb ui` starts a local server with `Bun.serve` at `http://127.0.0.1:4321` and opens it (`--port` to change the port, `--no-open` to skip opening it).
+`bb ui` starts a local server with `Bun.serve` at `http://127.0.0.1:9182` and opens it (`--port` to change the port, `--no-open` to skip opening it).
 
 - **Thumbnails:** every asset appears newest first. Images show as 640px thumbnails, and videos play on hover.
 - **Copying:** each image has a width dropdown, and you can copy either the URL or a Markdown embed.
