@@ -1,8 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { extname, join } from "node:path";
+import { basename, extname, join } from "node:path";
 
 const ENV_FILE = join(import.meta.dir, "..", ".env");
 
@@ -39,6 +37,12 @@ export const config = {
 	get accountId() {
 		return required("BUCKET_BRIGADE_ACCOUNT_ID");
 	},
+	get databaseId() {
+		return required("BUCKET_BRIGADE_DATABASE_ID");
+	},
+	get appUrl() {
+		return required("BUCKET_BRIGADE_APP_URL").replace(/\/$/, "");
+	},
 };
 
 const PROFILE = process.env.BUCKET_BRIGADE_PROFILE;
@@ -53,6 +57,17 @@ export interface Asset {
 	size: number;
 	contentType: string;
 	uploaded: string;
+	name?: string | null;
+	views?: number;
+}
+
+interface AssetRow {
+	key: string;
+	content_type: string;
+	size: number;
+	name: string | null;
+	uploaded_at: number;
+	view_count: number;
 }
 
 interface RawObject {
@@ -94,6 +109,24 @@ const toAsset = (object: RawObject): Asset => ({
 	uploaded: object.last_modified,
 });
 
+async function d1<T>(sql: string, params: unknown[] = []) {
+	const { stdout } = await cf(["d1", "query", config.databaseId, "--body", JSON.stringify({ sql, params })]);
+	const [result] = JSON.parse(stdout) as { results: T[] }[];
+	return result?.results ?? [];
+}
+
+const rowToAsset = (row: AssetRow): Asset => ({
+	key: row.key,
+	url: `${config.baseUrl}/${row.key}`,
+	size: Number(row.size),
+	contentType: row.content_type,
+	uploaded: new Date(Number(row.uploaded_at)).toISOString(),
+	name: row.name,
+	views: Number(row.view_count),
+});
+
+const INSERT_ASSET = "INSERT OR IGNORE INTO assets (key, content_type, size, name, uploaded_at) VALUES (?, ?, ?, ?, ?)";
+
 async function listObjects(options: { prefix?: string; delimiter?: string } = {}) {
 	const objects: RawObject[] = [];
 	let cursor: string | undefined;
@@ -112,17 +145,38 @@ async function listObjects(options: { prefix?: string; delimiter?: string } = {}
 	return objects;
 }
 
-/** Originals only, newest first. */
-export async function listAssets() {
-	const objects = await listObjects({ delimiter: "/" });
-	return objects.map(toAsset).sort((a, b) => b.uploaded.localeCompare(a.uploaded));
+/** Newest first, from the database. */
+export async function listAssets(options: { type?: string; limit?: number } = {}) {
+	const where = options.type ? "WHERE content_type LIKE ?" : "";
+	const params: unknown[] = options.type ? [`${options.type}/%`] : [];
+	const limit = options.limit ? ` LIMIT ${Math.max(1, Math.floor(options.limit))}` : "";
+	const rows = await d1<AssetRow>(`SELECT * FROM assets ${where} ORDER BY uploaded_at DESC, key${limit}`, params);
+	return rows.map(rowToAsset);
 }
 
 export async function getAsset(key: string) {
-	const [object] = (await listObjects({ prefix: key, delimiter: "/" })).filter((o) => o.key === key);
-	if (!object) return undefined;
+	const [row] = await d1<AssetRow>("SELECT * FROM assets WHERE key = ?", [key]);
+	if (!row) return undefined;
 	const variants = await listObjects({ prefix: `variants/${key}/` });
-	return { ...toAsset(object), variants: variants.map(toAsset) };
+	return { ...rowToAsset(row), variants: variants.map(toAsset) };
+}
+
+/** Adds a database row for every original in R2 that lacks one, and reports rows whose original is gone. */
+export async function syncAssets() {
+	const objects = await listObjects({ delimiter: "/" });
+	const known = new Set((await d1<{ key: string }>("SELECT key FROM assets")).map((row) => row.key));
+	const missing = objects.filter((object) => !known.has(object.key));
+	for (const object of missing) {
+		await d1(INSERT_ASSET, [
+			object.key,
+			object.http_metadata?.contentType ?? "application/octet-stream",
+			object.size,
+			null,
+			Date.parse(object.last_modified),
+		]);
+	}
+	const inBucket = new Set(objects.map((object) => object.key));
+	return { added: missing.map((object) => object.key), orphaned: [...known].filter((key) => !inBucket.has(key)) };
 }
 
 export async function uploadFile(path: string, name = path, type?: string) {
@@ -134,24 +188,14 @@ export async function uploadFile(path: string, name = path, type?: string) {
 	const contentType = (type || Bun.file(name).type).split(";")[0] || "application/octet-stream";
 
 	await cf(["r2", "objects", "put", key, "--bucket-name", config.bucket, "--file", path, "--content-type", contentType, "--quiet"]);
+	await d1(INSERT_ASSET, [key, contentType, file.size, basename(name), Date.now()]);
 	return { key, url: `${config.baseUrl}/${key}`, contentType };
 }
 
-/** Uploads in-memory bytes (from the gallery) by staging them in a temp file for `cf`. */
-export async function uploadBlob(blob: Blob, name: string) {
-	const directory = await mkdtemp(join(tmpdir(), "bb-"));
-	const path = join(directory, `upload${extname(name).toLowerCase()}`);
-	try {
-		await Bun.write(path, blob);
-		return await uploadFile(path, name, blob.type);
-	} finally {
-		await rm(directory, { recursive: true, force: true });
-	}
-}
 
 export async function deleteAsset(key: string) {
 	await cf(["r2", "objects", "delete", key, "--bucket-name", config.bucket, "--force", "--quiet"]);
-	// Only the Worker can purge its own cache; it refuses unless the original is already gone.
+	// The Worker removes resized copies and the database rows, and refuses unless the original is already gone.
 	const response = await fetch(`${config.baseUrl}/${key}`, { method: "DELETE" });
 	const body = await response.text();
 	if (!response.ok) throw new CommandError(`Deleted ${key} from R2, but cleanup failed (${response.status}): ${body}`);

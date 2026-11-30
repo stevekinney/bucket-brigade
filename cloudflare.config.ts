@@ -8,17 +8,24 @@ try {
 	process.loadEnvFile();
 } catch {}
 
+const domain = process.env.BUCKET_BRIGADE_DOMAIN;
+
 export default defineConfig({
 	worker: {
 		name: process.env.BUCKET_BRIGADE_WORKER ?? "bucket-brigade",
 		compatibilityDate: "2026-11-04",
 		entrypoint,
+		// Links already shared on workers.dev keep working alongside the custom domain.
 		workersDev: true,
-		// Every key is content-addressed, so cached responses never go stale across deploys.
-		cache: { enabled: true, crossVersionCache: true },
+		previewUrls: false,
+		domains: domain ? [domain] : [],
+		// Off so every view runs the Worker and gets counted.
+		cache: { enabled: false },
 		env: {
 			BUCKET: bindings.r2({ name: process.env.BUCKET_BRIGADE_BUCKET ?? "bucket-brigade" }),
+			DB: bindings.d1({ name: process.env.BUCKET_BRIGADE_DATABASE ?? "bucket-brigade" }),
 			IMAGES: bindings.images(),
+			APP_ORIGIN: bindings.text(process.env.BUCKET_BRIGADE_APP_URL ?? ""),
 		},
 	},
 });

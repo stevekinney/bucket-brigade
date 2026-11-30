@@ -1,6 +1,12 @@
 # Bucket Brigade
 
-Bucket Brigade gives screenshots and screen recordings a permanent, shareable URL. Files live in a Cloudflare R2 bucket, a Worker serves them from `workers.dev`, and images can be resized with query parameters. Each resized copy is saved back to R2 the first time someone asks for it, so it's never computed twice.
+Bucket Brigade gives screenshots and screen recordings a permanent, shareable URL on `bucketbrigade.net`, and counts every time someone opens one. Files live in a Cloudflare R2 bucket, and a D1 database records each file and each view. A Worker serves the files, and images can be resized with query parameters. Each resized copy is saved back to R2 the first time someone asks for it, so it's never computed twice.
+
+There are three pieces:
+
+- **Image Worker:** in `src/`. It serves `bucketbrigade.net/<key>` and records views.
+- **Web app:** in `app/`. It's a SvelteKit app at `app.bucketbrigade.net`, behind Cloudflare Access, for browsing, uploading, deleting, and reading view stats.
+- **`bb` CLI:** in `cli/`. It does the same jobs from the terminal.
 
 ## The `bb` CLI
 
@@ -13,22 +19,23 @@ bun link
 
 | Command | What it does |
 | --- | --- |
-| `bb upload <file...>` | Uploads files and prints a URL for each |
-| `bb list` | Lists assets, newest first, with clickable URLs |
-| `bb info <key\|url>` | Shows an asset's type, size, upload time, and saved resized copies |
+| `bb upload <file...>` | Uploads files, records them in D1, and prints a URL for each |
+| `bb list` | Lists assets, newest first, with view counts and clickable URLs |
+| `bb info <key\|url>` | Shows an asset's type, size, upload time, views, and saved resized copies |
 | `bb url <key\|url>` | Prints an asset's URL, optionally resized |
 | `bb open <key\|url>` | Opens an asset in the browser |
-| `bb delete <key\|url...>` | Deletes assets and every resized copy, and purges them from the edge cache |
-| `bb ui` | Opens a local gallery |
+| `bb delete <key\|url...>` | Deletes assets, every resized copy, and their view history, and purges the edge cache |
+| `bb ui` | Opens the web app |
+| `bb sync` | Adds D1 rows for files in R2 that lack one, and reports rows whose file is gone |
 
 ```sh
 bb upload screenshot.png recording.mp4
-# https://bucket-brigade.example.workers.dev/ac116eaace465637.png
-# https://bucket-brigade.example.workers.dev/2b6429c9e34e912f.mp4
+# https://bucketbrigade.net/ac116eaace465637.png
+# https://bucketbrigade.net/2b6429c9e34e912f.mp4
 
 bb url ac116eaace465637.png --width 1000
 # width 1000 snaps to 1280
-# https://bucket-brigade.example.workers.dev/ac116eaace465637.png?w=1280
+# https://bucketbrigade.net/ac116eaace465637.png?w=1280
 
 bb upload screenshot.png --width 1280 --markdown
 # [![screenshot](…/ac116eaace465637.png?w=1280)](…/ac116eaace465637.png)
@@ -43,25 +50,21 @@ The resize flags, `--width`, `--height`, `--fit`, `--quality`, and `--format`, w
 
 Run `bb --help` for the full list.
 
-Each file's key is the first 16 hex characters of its SHA-256 hash, plus its extension. Uploading the same file twice returns the same URL. A URL can only ever point to one set of bytes, so every response is sent with `Cache-Control: public, max-age=31536000, immutable`, and there's no update command: upload the new file to get a new URL.
+Each file's key is the first 16 hex characters of its SHA-256 hash, plus its extension. Uploading the same file twice returns the same URL. A URL only ever points to one set of bytes, so there's no update command: upload the new file to get a new URL.
 
-Uploading, listing, and deleting all run the `cf` CLI, so access to the bucket is exactly access to the Cloudflare account. The Worker has no upload endpoint and no secrets. After `cf` deletes an original, `bb` calls the Worker's `DELETE` route to remove its resized copies and purge the edge cache, because only the Worker can purge its own cache. Browsers that already downloaded a file keep their copy until it expires, which can take up to a year.
+`bb` reaches R2 and D1 through the `cf` CLI, so access to the files is exactly access to the Cloudflare account. The Worker has no upload endpoint and no secrets. After an original is deleted from R2, the Worker's `DELETE` route removes its resized copies and D1 rows and purges the edge cache.
 
-### Gallery
+## The web app
 
-`bb ui` starts a local server with `Bun.serve` at `http://127.0.0.1:9182` and opens it (`--port` to change the port, `--no-open` to skip opening it).
+`app.bucketbrigade.net` is gated by a Cloudflare Access application named "Bucket Brigade", which allows only `hello@stevekinney.net`. The app also verifies the Access token (`Cf-Access-Jwt-Assertion`) against the team's signing keys, so a request that somehow skipped Access still gets a 403. Its `workers.dev` and preview URLs are turned off, so the custom domain is the only way in.
 
-- **Thumbnails:** every asset appears newest first, 48 at a time, with more loading as you scroll. Images show as 640px thumbnails, and videos play on hover.
-- **Loading:** the gallery remembers the last listing in your browser and shows it immediately while it checks R2 for new uploads, then highlights anything added since.
-- **Copying:** each image has a width dropdown, a link button that copies the URL, and a Markdown button that copies an embed.
-- **Default width:** this setting sets every dropdown at once, and is remembered between visits.
-- **Filtering:** the buttons at the top filter by images or videos.
-- **Uploading:** use the Upload button, drop files anywhere on the page, or paste a screenshot with Cmd+V. New uploads are highlighted, and when you upload a single file its URL goes straight to your clipboard.
-- **Deleting:** hover a card and use the trash button in its corner. To delete several at once, check the box in a card's corner, then use the bar at the bottom ("Select all" selects everything the current filter shows). Every delete asks for confirmation first.
+- **Gallery:** every asset appears newest first, 48 at a time, with view counts. Images show as 640px thumbnails, and videos play on hover. The buttons at the top filter by images or videos.
+- **Copying:** each card has buttons that copy the link or a Markdown embed, at the width chosen in the link-width menu. The app remembers that width between visits.
+- **Uploading:** use the Upload button, drop files anywhere on the page, or paste a screenshot with Cmd+V. New uploads are highlighted.
+- **Deleting:** use a card's trash button, or check several cards and use the bar at the bottom. Every delete asks for confirmation, and removes the file from R2 and its rows from D1.
+- **Detail page:** click a card to see its metadata, total views, views per day for the last 30 days, top referrers, top countries, and the 100 most recent views with location, network, and user agent.
 
-The gallery server uploads and deletes with your `cf` login. It only accepts those requests from the gallery page itself, so other websites can't trigger them through `localhost`. It runs at most four `cf` operations at once.
-
-The first time the gallery shows an image, the Worker has to create its 640px thumbnail. After that, the thumbnail comes from R2 or the edge cache.
+The app's own thumbnails don't count as views. The image Worker skips any request whose referrer is the app.
 
 ## Resizing images
 
@@ -78,27 +81,40 @@ Add query parameters to any PNG, JPEG, WebP, AVIF, or GIF URL:
 Widths and heights snap up to 64, 128, 256, 320, 480, 640, 800, 960, 1280, 1600, 1920, 2560, 3200, or 3840. The URLs are public, so this list caps how many resized copies anyone can create (each one costs a transform and storage), and URLs that ask for nearly the same size share one copy.
 
 ```markdown
-[![Alt text](https://bucket-brigade.example.workers.dev/ac116eaace465637.png?w=1280)](https://bucket-brigade.example.workers.dev/ac116eaace465637.png)
+[![Alt text](https://bucketbrigade.net/ac116eaace465637.png?w=1280)](https://bucketbrigade.net/ac116eaace465637.png)
 ```
 
 Videos and other files ignore these parameters and return the original. They support HTTP Range requests, so browsers can seek in a video.
 
+## View tracking
+
+Every GET counts as a view, whether it's for the original or a resized copy. A Range request counts only when it starts at byte 0, so seeking through a video doesn't inflate the count. Each view records:
+
+- the time, and which size was requested
+- the host, referrer, and user agent
+- the country, region, city, timezone, and approximate coordinates
+- the Cloudflare data center, the network's ASN, and the network operator's name
+
+To make every request reach the Worker, Workers Cache is off and responses carry `Cache-Control: public, no-cache` with an ETag. A browser that already has the file revalidates it and gets a 304, which still counts.
+
+> [!NOTE] GitHub proxies embedded images
+> Images embedded in GitHub issues, PRs, and READMEs load through GitHub's Camo proxy. Those views record GitHub's servers as the location and user agent, and Camo caches images itself, so repeated views on GitHub can undercount.
+
 ## How it works
 
-- **Originals:** stored at `<hash>.<ext>`. They're served with their ETag (so a browser that already has the file gets a 304) and with support for Range requests.
+- **Originals:** stored in R2 at `<hash>.<ext>`. They're served with their ETag and with support for Range requests.
 - **Resized copies:** stored at `variants/<key>/<params>.<format>`, for example `variants/ac116eaace465637.png/w256-q85.webp`.
   - On a miss, the Worker resizes the original with the [Images binding](https://developers.cloudflare.com/images/optimization/binding/) and returns the result. It writes the result to R2 in the background.
   - The parameters are put in a fixed order with defaults filled in, so `?q=80&w=800` and `?w=800&q=80` resolve to the same object.
-- **Caching:** the Worker has [Workers Cache](https://developers.cloudflare.com/workers/cache/) turned on, so repeat requests are served from the edge without running the Worker.
-  - Every response carries a `Cache-Tag` of `asset-<key>`, and `DELETE` purges by that tag and by path prefix.
-  - Cached copies are reused across deploys, which is safe because content never changes under a key.
-- **Deleting:** `DELETE /<key>` needs no credentials. It returns `409` while the original still exists in R2, so it can only clean up after an original that someone with `cf` access already deleted.
+- **Database:** D1 has an `assets` table, with one row per original and a running `view_count`, and a `views` table with one row per view. The schema is in `migrations/`. The Worker writes views in the background, after the response has gone out.
+- **Deleting:** `DELETE /<key>` on the image Worker needs no credentials. It returns `409` while the original still exists in R2, so it can only clean up after an original that someone with account access already deleted. The app reaches it through a service binding, and `bb` calls it over HTTPS.
+- **Old links:** the Worker still answers on `bucket-brigade.lostgradient.workers.dev`, so links shared before the custom domain keep working.
 
 ## Setup
 
 ### Using `bb` on a new machine
 
-The bucket and Worker already exist, so another machine only needs the CLI:
+The bucket, database, and Workers already exist, so another machine only needs the CLI:
 
 ```sh
 git clone https://github.com/stevekinney/bucket-brigade.git
@@ -110,51 +126,72 @@ cp .env.example .env   # then edit it for your deployment
 
 `bun link` points `bb` at this clone. If you move the directory, run it again.
 
-`bb` uploads, lists, and deletes through the `cf` CLI that `bun install` puts in `node_modules`, and always targets the account in `BUCKET_BRIGADE_ACCOUNT_ID`, whichever account `cf` would otherwise use. Pick one way to give it access:
+`bb` uses the `cf` CLI that `bun install` puts in `node_modules`, and always targets the account in `BUCKET_BRIGADE_ACCOUNT_ID`, whichever account `cf` would otherwise use. Pick one way to give it access:
 
 - **Sign in:** run `cf auth login` with the account that owns the bucket. If this machine already has a `cf` login for a different account, create a separate profile with `cf auth create <name>` and set `BUCKET_BRIGADE_PROFILE=<name>`.
-- **API token:** create an account API token with the *Workers R2 Storage: Edit* permission, scoped to this account, and set `CLOUDFLARE_API_TOKEN`. This is the narrower option for a machine that shouldn't hold a full login.
+- **API token:** create an account API token with the *Workers R2 Storage: Edit* and *D1: Edit* permissions, scoped to this account, and set `CLOUDFLARE_API_TOKEN`. This is the narrower option for a machine that shouldn't hold a full login.
 
 If `cf` can't reach the account, `bb` says which account it tried and how to fix it.
 
 `bb open` and `bb ui` open a browser with `open` on macOS, `xdg-open` on Linux, and `start` on Windows.
 
-### Deploying the Worker
+### Deploying
 
-You only need this to change the Worker itself. It's configured in `cloudflare.config.ts` and deployed with the [`cf` CLI](https://developers.cloudflare.com/cf/):
+Apply new migrations before deploying code that depends on them:
 
 ```sh
-cf r2 buckets create --name bucket-brigade   # once per account
+cf d1 migrations apply <database-id>
+```
+
+The image Worker is configured in `cloudflare.config.ts` and deployed from the project root with the [`cf` CLI](https://developers.cloudflare.com/cf/). It reads `.env` for the bucket, database, custom domain, and app origin:
+
+```sh
 cf deploy
 ```
 
-`cf deploy` reads `BUCKET_BRIGADE_BUCKET` and the optional `BUCKET_BRIGADE_WORKER` from `.env` to name the R2 binding and the Worker.
+The web app is configured in `app/wrangler.jsonc` and deployed with Wrangler, which needs its own `wrangler login`:
+
+```sh
+cd app
+bun run build
+bunx wrangler deploy
+```
+
+`app/wrangler.jsonc` holds the Access team domain and the application's audience tag, `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`. If the Access application is recreated, update the audience tag and redeploy. With either value empty, the app refuses every request.
 
 ### Configuration
 
-`bb` reads these environment variables. Anything not set in the environment comes from the project's `.env` file, wherever `bb` is run from. Start from the committed example:
+`bb` and `cf deploy` read these environment variables. Anything not set in the environment comes from the project's `.env` file, wherever `bb` is run from. Start from the committed example:
 
 ```sh
 cp .env.example .env
 ```
 
-The `cf`-backed commands are `upload`, `list`, `info`, `delete`, and `ui`. `url` and `open` only need `BUCKET_BRIGADE_URL`.
+`url` and `open` only need `BUCKET_BRIGADE_URL`, and `ui` only needs `BUCKET_BRIGADE_APP_URL`. The other commands reach Cloudflare through `cf`.
 
 | Variable | Used by | Default |
 | --- | --- | --- |
 | `BUCKET_BRIGADE_URL` | all commands | required |
 | `BUCKET_BRIGADE_BUCKET` | `cf`-backed commands, `cf deploy` | required |
 | `BUCKET_BRIGADE_ACCOUNT_ID` | `cf`-backed commands | required |
+| `BUCKET_BRIGADE_DATABASE_ID` | `cf`-backed commands | required |
+| `BUCKET_BRIGADE_APP_URL` | `bb ui`, `cf deploy` | required |
+| `BUCKET_BRIGADE_DOMAIN` | `cf deploy` | none; `workers.dev` only |
 | `BUCKET_BRIGADE_WORKER` | `cf deploy` | `bucket-brigade` |
+| `BUCKET_BRIGADE_DATABASE` | `cf deploy` | `bucket-brigade` |
 | `BUCKET_BRIGADE_PROFILE` | `cf`-backed commands | `cf`'s active profile |
 | `CLOUDFLARE_API_TOKEN` | `cf`-backed commands | none; uses the `cf` login |
 
 ## Development
 
 ```sh
-bun run dev         # local Worker with simulated R2 at http://localhost:5173
+bun run dev         # local image Worker with simulated R2 and D1 at http://localhost:5173
 bun run typecheck   # regenerate binding types and typecheck the Worker and the CLI
 bun run bb -- list  # run the CLI from source without linking it
+
+cd app
+bun run dev         # local web app; Access is skipped in development
+bun run check       # typecheck the app
 ```
 
 To put a test file in the local bucket, run `cf r2 objects put <key> --bucket-name bucket-brigade --file <path> --content-type <type> --local --persist-to .cloudflare/state`.

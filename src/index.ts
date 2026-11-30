@@ -1,7 +1,8 @@
 import { env } from "cloudflare:workers";
 import { FITS, FORMATS, type Format, snap, TRANSFORMABLE } from "./shared.ts";
 
-const IMMUTABLE = "public, max-age=31536000, immutable";
+// Revalidated on every view so each one reaches the Worker and is counted; a matching ETag costs only a 304.
+const REVALIDATE = "public, no-cache";
 
 interface Variant {
 	width?: number;
@@ -53,19 +54,65 @@ async function cleanUpAsset(key: string, ctx: ExecutionContext) {
 	} while (cursor);
 	for (let i = 0; i < variants.length; i += 1000) await env.BUCKET.delete(variants.slice(i, i + 1000));
 
-	// Path prefix also catches entries cached before responses carried a Cache-Tag.
-	const purge = (await ctx.cache?.purge({ tags: [cacheTag(key)], pathPrefixes: [`/${key}`] })) ?? {
-		success: false,
-		errors: [{ code: 0, message: "Workers Cache is unavailable" }],
-	};
+	await env.DB.batch([
+		env.DB.prepare("DELETE FROM views WHERE key = ?").bind(key),
+		env.DB.prepare("DELETE FROM assets WHERE key = ?").bind(key),
+	]);
 
-	return Response.json({ variants, purged: purge.success, errors: purge.errors }, { status: purge.success ? 200 : 502 });
+	// Workers Cache is off, so there is usually nothing to purge; this clears anything cached before it was.
+	const purge = ctx.cache ? await ctx.cache.purge({ tags: [cacheTag(key)], pathPrefixes: [`/${key}`] }) : undefined;
+	const purged = purge?.success ?? true;
+
+	return Response.json({ variants, purged, errors: purge?.errors ?? [] }, { status: purged ? 200 : 502 });
+}
+
+// A video plays as many Range requests; only the one that starts at byte 0 is a new view.
+function isNewView(request: Request) {
+	if (request.method !== "GET") return false;
+	const range = request.headers.get("Range");
+	if (range && !/^bytes=0-/.test(range)) return false;
+	const referrer = request.headers.get("Referer");
+	if (!referrer) return true;
+	if (env.APP_ORIGIN && referrer.startsWith(env.APP_ORIGIN)) return false;
+	// A local dev server loading thumbnails is the app, not a viewer.
+	return !/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(referrer);
+}
+
+function recordView(key: string, variant: string | null, request: Request, response: Response, ctx: ExecutionContext) {
+	if (response.status >= 400 || !isNewView(request)) return;
+	const cf = (request.cf ?? {}) as IncomingRequestCfProperties;
+	const now = Date.now();
+	ctx.waitUntil(
+		env.DB.batch([
+			env.DB.prepare(
+				`INSERT INTO views (key, viewed_at, variant, host, referrer, user_agent, country, region, city, timezone, latitude, longitude, colo, asn, as_organization)
+				 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15 WHERE EXISTS (SELECT 1 FROM assets WHERE key = ?1)`,
+			).bind(
+				key,
+				now,
+				variant,
+				new URL(request.url).host,
+				request.headers.get("Referer"),
+				request.headers.get("User-Agent"),
+				cf.country ?? null,
+				cf.region ?? null,
+				cf.city ?? null,
+				cf.timezone ?? null,
+				cf.latitude ?? null,
+				cf.longitude ?? null,
+				cf.colo ?? null,
+				cf.asn ?? null,
+				cf.asOrganization ?? null,
+			),
+			env.DB.prepare("UPDATE assets SET view_count = view_count + 1, last_viewed_at = ?2 WHERE key = ?1").bind(key, now),
+		]),
+	);
 }
 
 function respond(key: string, object: R2Object | R2ObjectBody, request: Request): Response {
 	const headers = new Headers();
 	object.writeHttpMetadata(headers);
-	headers.set("Cache-Control", IMMUTABLE);
+	headers.set("Cache-Control", REVALIDATE);
 	headers.set("ETag", object.httpEtag);
 	headers.set("Accept-Ranges", "bytes");
 	headers.set("Access-Control-Allow-Origin", "*");
@@ -88,6 +135,12 @@ function respond(key: string, object: R2Object | R2ObjectBody, request: Request)
 
 async function serveVariant(key: string, variant: Variant, request: Request, ctx: ExecutionContext) {
 	const derived = variantKey(key, variant);
+	const response = await renderVariant(key, derived, variant, request, ctx);
+	recordView(key, derived.split("/").pop() ?? null, request, response, ctx);
+	return response;
+}
+
+async function renderVariant(key: string, derived: string, variant: Variant, request: Request, ctx: ExecutionContext) {
 	const cached = await env.BUCKET.get(derived, { onlyIf: request.headers });
 	if (cached) return respond(key, cached, request);
 
@@ -108,7 +161,7 @@ async function serveVariant(key: string, variant: Variant, request: Request, ctx
 		headers: {
 			"Content-Type": outputType,
 			"Content-Length": String(bytes.byteLength),
-			"Cache-Control": IMMUTABLE,
+			"Cache-Control": REVALIDATE,
 			"Access-Control-Allow-Origin": "*",
 			"Cache-Tag": cacheTag(key),
 		},
@@ -132,6 +185,8 @@ export default {
 
 		const object = await env.BUCKET.get(key, { onlyIf: request.headers, range: request.headers });
 		if (!object) return new Response("Not found", { status: 404 });
-		return respond(key, object, request);
+		const response = respond(key, object, request);
+		recordView(key, null, request, response, ctx);
+		return response;
 	},
 } satisfies ExportedHandler;

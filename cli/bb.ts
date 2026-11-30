@@ -2,7 +2,7 @@
 import { basename, extname } from "node:path";
 import { parseArgs } from "node:util";
 import { FITS, FORMATS, SIZES, snap, TRANSFORMABLE, type VariantOptions, variantUrl } from "../src/shared.ts";
-import { CommandError, config, deleteAsset, getAsset, listAssets, toKey, uploadFile } from "./store.ts";
+import { CommandError, config, deleteAsset, getAsset, listAssets, syncAssets, toKey, uploadFile } from "./store.ts";
 
 const HELP = `bb — Bucket Brigade: shareable links for screenshots and videos
 
@@ -13,7 +13,8 @@ Usage
   bb url <key|url>            Print an asset's URL, optionally resized
   bb open <key|url>           Open an asset in the browser
   bb delete <key|url...>      Delete assets and purge them from the edge cache
-  bb ui                       Open a local gallery
+  bb ui                       Open the web app
+  bb sync                     Add database rows for files in R2 that lack one
 
 Resize flags (upload, url, open)
   -w, --width <px>            Width; snaps up to one of ${SIZES.join(", ")}
@@ -28,8 +29,6 @@ Other flags
       --type <image|video>    Only show this kind of asset (list)
       --json                  Print JSON (list, info, upload)
   -y, --yes                   Skip the delete confirmation
-  -p, --port <port>           Port for the gallery (ui), defaults to 9182
-      --no-open               Don't open the gallery in a browser (ui)
 
 Assets are keyed by a hash of their contents, so there's no update: upload the new file to get a new URL.`;
 
@@ -46,8 +45,6 @@ const { values, positionals } = parseArgs({
 		type: { type: "string" },
 		json: { type: "boolean" },
 		yes: { type: "boolean", short: "y" },
-		port: { type: "string", short: "p" },
-		"no-open": { type: "boolean" },
 		help: { type: "boolean", short: "h" },
 	},
 });
@@ -146,16 +143,14 @@ const commands: Record<string, () => Promise<void>> = {
 	},
 
 	async list() {
-		let assets = await listAssets();
-		if (values.type) assets = assets.filter((asset) => asset.contentType.startsWith(`${values.type}/`));
-		if (values.limit) assets = assets.slice(0, Number(values.limit));
+		const assets = await listAssets({ type: values.type, limit: values.limit ? Number(values.limit) : undefined });
 		if (values.json) return console.log(JSON.stringify(assets, null, 2));
 		if (assets.length === 0) return console.error("No assets.");
 
 		for (const asset of assets) {
 			const kind = asset.contentType.split("/")[1] ?? asset.contentType;
 			console.log(
-				`${color(2, formatDate(asset.uploaded))}  ${formatSize(asset.size).padStart(8)}  ${kind.padEnd(5)}  ${link(asset.url)}`,
+				`${color(2, formatDate(asset.uploaded))}  ${formatSize(asset.size).padStart(8)}  ${kind.padEnd(5)}  ${String(asset.views ?? 0).padStart(5)} views  ${link(asset.url)}`,
 			);
 		}
 		if (tty) console.error(color(2, `${assets.length} asset${assets.length === 1 ? "" : "s"}`));
@@ -172,6 +167,7 @@ const commands: Record<string, () => Promise<void>> = {
   Type      ${asset.contentType}
   Size      ${formatSize(asset.size)}
   Uploaded  ${formatDate(asset.uploaded)}
+  Views     ${asset.views ?? 0}
   Variants  ${asset.variants.length || "none"}`);
 		for (const variant of asset.variants) {
 			console.log(`    ${variant.key.split("/").pop()?.padEnd(20)} ${formatSize(variant.size).padStart(8)}`);
@@ -200,10 +196,13 @@ const commands: Record<string, () => Promise<void>> = {
 	},
 
 	async ui() {
-		const { serve } = await import("./ui/server.ts");
-		const server = serve(Number(values.port ?? 9182));
-		console.log(`Gallery running at ${link(server.url.toString())} (Ctrl+C to stop)`);
-		if (!values["no-open"]) openInBrowser(server.url.toString());
+		openInBrowser(config.appUrl);
+	},
+
+	async sync() {
+		const { added, orphaned } = await syncAssets();
+		console.log(added.length ? `Added ${added.length} ${added.length === 1 ? "row" : "rows"}: ${added.join(", ")}` : "Every file in R2 has a row.");
+		if (orphaned.length) console.error(color(33, `Rows with no file in R2: ${orphaned.join(", ")}`));
 	},
 };
 
