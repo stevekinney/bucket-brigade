@@ -1,5 +1,6 @@
-import { env } from "cloudflare:workers";
-import { FITS, FORMATS, type Format, snap, TRANSFORMABLE } from "./shared.ts";
+import { cache, env, waitUntil } from "cloudflare:workers";
+import { FITS, FORMATS, type Format, snap, TRANSFORMABLE } from "../shared.ts";
+import { settings } from "./settings.ts";
 
 // Revalidated on every view so each one reaches the Worker and is counted; a matching ETag costs only a 304.
 const REVALIDATE = "public, no-cache";
@@ -40,7 +41,7 @@ const variantKey = (key: string, v: Variant) => {
 const cacheTag = (key: string) => `asset-${key}`;
 
 // Unauthenticated on purpose: it only cleans up after an original that `cf` (and its login) already deleted.
-async function cleanUpAsset(key: string, ctx: ExecutionContext) {
+export async function cleanUpAsset(key: string) {
 	if (await env.BUCKET.head(key)) {
 		return new Response("Delete the original from R2 first", { status: 409 });
 	}
@@ -60,7 +61,8 @@ async function cleanUpAsset(key: string, ctx: ExecutionContext) {
 	]);
 
 	// Workers Cache is off, so there is usually nothing to purge; this clears anything cached before it was.
-	const purge = ctx.cache ? await ctx.cache.purge({ tags: [cacheTag(key)], pathPrefixes: [`/${key}`] }) : undefined;
+	// Workers Cache is off, so there is usually nothing to purge; this clears anything cached before it was.
+	const purge = typeof cache?.purge === "function" ? await cache.purge({ tags: [cacheTag(key)], pathPrefixes: [`/${key}`] }) : undefined;
 	const purged = purge?.success ?? true;
 
 	return Response.json({ variants, purged, errors: purge?.errors ?? [] }, { status: purged ? 200 : 502 });
@@ -73,16 +75,17 @@ function isNewView(request: Request) {
 	if (range && !/^bytes=0-/.test(range)) return false;
 	const referrer = request.headers.get("Referer");
 	if (!referrer) return true;
-	if (env.APP_ORIGIN && referrer.startsWith(env.APP_ORIGIN)) return false;
+	const { APP_URL } = settings();
+	if (APP_URL && referrer.startsWith(APP_URL)) return false;
 	// A local dev server loading thumbnails is the app, not a viewer.
 	return !/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(referrer);
 }
 
-function recordView(key: string, variant: string | null, request: Request, response: Response, ctx: ExecutionContext) {
+function recordView(key: string, variant: string | null, request: Request, response: Response) {
 	if (response.status >= 400 || !isNewView(request)) return;
 	const cf = (request.cf ?? {}) as IncomingRequestCfProperties;
 	const now = Date.now();
-	ctx.waitUntil(
+	waitUntil(
 		env.DB.batch([
 			env.DB.prepare(
 				`INSERT INTO views (key, viewed_at, variant, host, referrer, user_agent, country, region, city, timezone, latitude, longitude, colo, asn, as_organization)
@@ -133,14 +136,14 @@ function respond(key: string, object: R2Object | R2ObjectBody, request: Request)
 	return new Response(request.method === "HEAD" ? null : object.body, { headers });
 }
 
-async function serveVariant(key: string, variant: Variant, request: Request, ctx: ExecutionContext) {
+async function serveVariant(key: string, variant: Variant, request: Request) {
 	const derived = variantKey(key, variant);
-	const response = await renderVariant(key, derived, variant, request, ctx);
-	recordView(key, derived.split("/").pop() ?? null, request, response, ctx);
+	const response = await renderVariant(key, derived, variant, request);
+	recordView(key, derived.split("/").pop() ?? null, request, response);
 	return response;
 }
 
-async function renderVariant(key: string, derived: string, variant: Variant, request: Request, ctx: ExecutionContext) {
+async function renderVariant(key: string, derived: string, variant: Variant, request: Request) {
 	const cached = await env.BUCKET.get(derived, { onlyIf: request.headers });
 	if (cached) return respond(key, cached, request);
 
@@ -155,7 +158,7 @@ async function renderVariant(key: string, derived: string, variant: Variant, req
 	const bytes = await result.response().arrayBuffer();
 	const outputType = result.contentType();
 
-	ctx.waitUntil(env.BUCKET.put(derived, bytes, { httpMetadata: { contentType: outputType } }));
+	waitUntil(env.BUCKET.put(derived, bytes, { httpMetadata: { contentType: outputType } }));
 
 	return new Response(request.method === "HEAD" ? null : bytes, {
 		headers: {
@@ -168,25 +171,24 @@ async function renderVariant(key: string, derived: string, variant: Variant, req
 	});
 }
 
-export default {
-	async fetch(request, _env, ctx) {
-		if (!["GET", "HEAD", "DELETE"].includes(request.method)) {
-			return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD, DELETE" } });
-		}
+// Serves `/<key>` on every hostname except the web app's.
+export async function serveMedia(request: Request) {
+	if (!["GET", "HEAD", "DELETE"].includes(request.method)) {
+		return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD, DELETE" } });
+	}
 
-		const url = new URL(request.url);
-		const key = decodeURIComponent(url.pathname.slice(1));
-		if (!key || key.includes("/")) return new Response("Not found", { status: 404 });
+	const url = new URL(request.url);
+	const key = decodeURIComponent(url.pathname.slice(1));
+	if (!key || key.includes("/")) return new Response("Not found", { status: 404 });
 
-		if (request.method === "DELETE") return cleanUpAsset(key, ctx);
+	if (request.method === "DELETE") return cleanUpAsset(key);
 
-		const variant = parseVariant(url.searchParams);
-		if (variant) return serveVariant(key, variant, request, ctx);
+	const variant = parseVariant(url.searchParams);
+	if (variant) return serveVariant(key, variant, request);
 
-		const object = await env.BUCKET.get(key, { onlyIf: request.headers, range: request.headers });
-		if (!object) return new Response("Not found", { status: 404 });
-		const response = respond(key, object, request);
-		recordView(key, null, request, response, ctx);
-		return response;
-	},
-} satisfies ExportedHandler;
+	const object = await env.BUCKET.get(key, { onlyIf: request.headers, range: request.headers });
+	if (!object) return new Response("Not found", { status: 404 });
+	const response = respond(key, object, request);
+	recordView(key, null, request, response);
+	return response;
+}

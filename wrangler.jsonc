@@ -1,0 +1,15 @@
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "bucket-brigade",
+	"compatibility_date": "2026-11-04",
+	"workers_dev": true,
+	"preview_urls": false,
+	// Off so every view reaches the Worker and gets counted.
+	"cache": { "enabled": false },
+	// PUBLIC_URL, APP_URL, ACCESS_TEAM_DOMAIN and ACCESS_AUD are set on the Worker, not here; see README.md.
+	"keep_vars": true,
+	"r2_buckets": [{ "binding": "BUCKET", "bucket_name": "bucket-brigade" }],
+	"d1_databases": [{ "binding": "DB", "database_name": "bucket-brigade", "migrations_dir": "migrations" }],
+	"images": { "binding": "IMAGES" },
+	"observability": { "enabled": true }
+}

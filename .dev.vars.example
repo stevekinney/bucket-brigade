@@ -1,0 +1,8 @@
+# Origin that image links use. Leave empty to use whichever host served the app.
+PUBLIC_URL=
+# Origin of the web app. It must be a custom domain on this Worker behind a Cloudflare Access application.
+APP_URL=
+# Zero Trust team domain, such as example.cloudflareaccess.com.
+ACCESS_TEAM_DOMAIN=
+# Application Audience (AUD) tag of the Access application that protects APP_URL.
+ACCESS_AUD=

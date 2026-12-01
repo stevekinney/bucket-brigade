@@ -1,12 +1,15 @@
 <script lang="ts">
 	import {
+		AspectRatio,
 		Button,
-		Card,
 		Checkbox,
 		ConfirmDialog,
 		CopyButton,
 		DockedActionBar,
 		EmptyState,
+		GridList,
+		GridListItem,
+		Image,
 		LoadMore,
 		PageHeader,
 		Plus,
@@ -14,6 +17,8 @@
 		Segment,
 		SegmentedControl,
 		Select,
+		Stack,
+		Text,
 		Trash2,
 		useToast,
 	} from '@lostgradient/cinder';
@@ -148,6 +153,19 @@
 		}
 	}
 
+	function playOnHover(video: HTMLVideoElement) {
+		const item = video.closest('li');
+		if (!item) return;
+		const play = () => video.play().catch(() => {});
+		const pause = () => video.pause();
+		item.addEventListener('mouseenter', play);
+		item.addEventListener('mouseleave', pause);
+		return () => {
+			item.removeEventListener('mouseenter', play);
+			item.removeEventListener('mouseleave', pause);
+		};
+	}
+
 	function onDrop(event: DragEvent) {
 		event.preventDefault();
 		dragging = false;
@@ -167,17 +185,6 @@
 	ondrop={onDrop}
 />
 
-<PageHeader
-	title="Bucket Brigade"
-	description={`${counts.total} files, ${counts.views} views. Drop files anywhere or paste a screenshot to upload.`}
->
-	{#snippet actions()}
-		<Button variant="primary" label="Upload" loading={uploading} onclick={() => fileInput.click()}>
-			{#snippet leadingIcon()}<Plus class="cinder-icon-sm" />{/snippet}
-		</Button>
-	{/snippet}
-</PageHeader>
-
 <input
 	bind:this={fileInput}
 	type="file"
@@ -190,95 +197,86 @@
 	}}
 />
 
-<div class="toolbar">
-	<SegmentedControl id="kind" label="Show" labelVisible={false} value={kind} onValueChange={changeKind}>
-		<Segment value="all" count={counts.total}>All</Segment>
-		<Segment value="image" count={counts.images}>Images</Segment>
-		<Segment value="video" count={counts.videos}>Videos</Segment>
-	</SegmentedControl>
-	<div class="width">
-		<Select id="default-width" label="Link width" size="sm" options={widthOptions} value={width} onValueChange={rememberWidth} />
-	</div>
-</div>
+<Stack gap="var(--cinder-space-5)">
+	<PageHeader
+		title="Bucket Brigade"
+		description={`${counts.total} files, ${counts.views} views. Drop files anywhere or paste a screenshot to upload.`}
+	>
+		{#snippet actions()}
+			<Button variant="primary" label="Upload" loading={uploading} onclick={() => fileInput.click()}>
+				{#snippet leadingIcon()}<Plus class="cinder-icon-sm" />{/snippet}
+			</Button>
+		{/snippet}
+	</PageHeader>
 
-{#if assets.length === 0}
-	<EmptyState
-		kind="first-use"
-		title="No files yet"
-		description="Upload a screenshot or recording to get a link you can share."
-	/>
-{:else}
-	<ul class="grid">
-		{#each assets as asset (asset.key)}
-			<li class:fresh={fresh.has(asset.key)} class:selected={selected.has(asset.key)}>
-				<Card padding="none">
-					{#snippet media()}
-						<div class="media">
-						<a class="preview" href={`/assets/${asset.key}`} aria-label={`Details for ${asset.name ?? asset.key}`}>
+	<Stack direction="row" justify="between" align="end" wrap gap="var(--cinder-space-4)">
+		<SegmentedControl id="kind" label="Show" labelVisible={false} value={kind} onValueChange={changeKind}>
+			<Segment value="all" count={counts.total}>All</Segment>
+			<Segment value="image" count={counts.images}>Images</Segment>
+			<Segment value="video" count={counts.videos}>Videos</Segment>
+		</SegmentedControl>
+		<Select id="default-width" class="width" label="Link width" size="sm" options={widthOptions} value={width} onValueChange={rememberWidth} />
+	</Stack>
+
+	{#if assets.length === 0}
+		<EmptyState kind="first-use" title="No files yet" description="Upload a screenshot or recording to get a link you can share." />
+	{:else}
+		<GridList minColumnWidth="16rem" aria-label="Files">
+			{#each assets as asset (asset.key)}
+				<GridListItem
+					href={`/assets/${asset.key}`}
+					class={[fresh.has(asset.key) && 'fresh', selected.has(asset.key) && 'selected'].filter(Boolean).join(' ')}
+				>
+					{#snippet image()}
+						<AspectRatio ratio="16 / 10" class="thumbnail">
 							{#if isImage(asset)}
-								<img
+								<Image
 									src={variantUrl(data.publicUrl, asset.key, { width: 640 })}
 									srcset={srcset(data.publicUrl, asset.key, [320, 640, 960, 1280])}
 									sizes="auto, (max-width: 600px) 100vw, 520px"
 									alt=""
-									loading="lazy"
+									fit="cover"
+									ratio="16 / 10"
 								/>
 							{:else if isVideo(asset)}
-								<video
-									src={`${publicUrl(asset)}#t=1`}
-									muted
-									loop
-									playsinline
-									preload="metadata"
-									onmouseenter={(event) => event.currentTarget.play()}
-									onmouseleave={(event) => event.currentTarget.pause()}
-								></video>
-							{:else}
-								<span class="placeholder">{asset.contentType}</span>
+								<video src={`${publicUrl(asset)}#t=1`} muted loop playsinline preload="metadata" {@attach playOnHover}></video>
 							{/if}
-						</a>
-						<div class="select">
+						</AspectRatio>
+						<div class="select" data-cinder-stretched-link-escape>
 							<Checkbox
 								aria-label={`Select ${asset.name ?? asset.key}`}
 								checked={selected.has(asset.key)}
 								onValueChange={(checked) => (checked ? selected.add(asset.key) : selected.delete(asset.key))}
 							/>
 						</div>
-						</div>
 					{/snippet}
-					<div class="body">
-						<div class="meta">
-							<a class="name" href={`/assets/${asset.key}`}>{asset.name ?? asset.key}</a>
-							<span class="detail">
-								{asset.viewCount} {asset.viewCount === 1 ? 'view' : 'views'}, uploaded <RelativeTime date={asset.uploadedAt} />
-							</span>
-						</div>
-						<div class="actions">
-							<CopyButton value={sharedUrl(asset)} label="Copy link" copiedLabel="Link copied" textVisible>Link</CopyButton>
-							<CopyButton value={markdown(asset)} label="Copy Markdown" copiedLabel="Markdown copied" textVisible>Markdown</CopyButton>
-							<Button variant="ghost-danger" iconOnly aria-label="Delete" onclick={() => (pendingDelete = [asset.key])}>
-								<Trash2 class="cinder-icon-sm" />
-							</Button>
-						</div>
-					</div>
-				</Card>
-			</li>
-		{/each}
-	</ul>
+					{#snippet title()}<Text truncate="middle" tailLength={12} text={asset.name ?? asset.key} />{/snippet}
+					{#snippet subtitle()}
+						{asset.viewCount} {asset.viewCount === 1 ? 'view' : 'views'}, uploaded <RelativeTime date={asset.uploadedAt} />
+					{/snippet}
+					{#snippet actions()}
+						<CopyButton value={sharedUrl(asset)} label="Copy link" copiedLabel="Link copied" textVisible>Link</CopyButton>
+						<CopyButton value={markdown(asset)} label="Copy Markdown" copiedLabel="Markdown copied" textVisible>Markdown</CopyButton>
+						<Button class="delete" variant="ghost-danger" iconOnly aria-label="Delete" onclick={() => (pendingDelete = [asset.key])}>
+							<Trash2 class="cinder-icon-sm" />
+						</Button>
+					{/snippet}
+				</GridListItem>
+			{/each}
+		</GridList>
 
-	<LoadMore
-		hasMore={cursor !== null}
-		{loading}
-		onLoadMore={loadMore}
-		itemLabel="files"
-		loadedCount={assets.length}
-		totalCount={kind === 'all' ? counts.total : kind === 'image' ? counts.images : counts.videos}
-		countNoun="files"
-	/>
-{/if}
+		<LoadMore
+			hasMore={cursor !== null}
+			{loading}
+			onLoadMore={loadMore}
+			itemLabel="files"
+			loadedCount={assets.length}
+			totalCount={kind === 'all' ? counts.total : kind === 'image' ? counts.images : counts.videos}
+			countNoun="files"
+		/>
+	{/if}
 
-{#if selected.size > 0}
-	<div class="docked">
+	{#if selected.size > 0}
 		<DockedActionBar label="Selection">
 			{selected.size} selected
 			{#snippet actions()}
@@ -287,8 +285,8 @@
 				<Button label={`Delete ${selected.size}`} variant="danger" onclick={() => (pendingDelete = [...selected])} />
 			{/snippet}
 		</DockedActionBar>
-	</div>
-{/if}
+	{/if}
+</Stack>
 
 <ConfirmDialog
 	open={pendingDelete.length > 0}
@@ -312,111 +310,36 @@
 {/if}
 
 <style>
-	.toolbar {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: end;
-		justify-content: space-between;
-		gap: var(--cinder-space-4);
-		margin-block: var(--cinder-space-5) var(--cinder-space-4);
-	}
-
-	.grid {
+	/* Cinder has no page-wide drop target; FileUpload's dropzone is an inline box. */
+	.dropzone {
+		position: fixed;
+		inset: var(--cinder-space-4);
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-		gap: var(--cinder-space-4);
-		margin: 0 0 var(--cinder-space-6);
-		padding: 0;
-		list-style: none;
-	}
-
-	.grid li {
+		place-items: center;
+		border: var(--cinder-border-width) dashed var(--cinder-border-strong);
 		border-radius: var(--cinder-radius-lg);
-		transition: box-shadow 200ms;
+		background: var(--cinder-surface-translucent);
+		font-size: var(--cinder-text-xl);
+		pointer-events: none;
 	}
 
-	.grid li.fresh {
-		box-shadow: 0 0 0 2px var(--cinder-border-contrast);
+	:global(.width) {
+		inline-size: 11rem;
 	}
 
-	.grid li.selected {
-		box-shadow: 0 0 0 2px var(--cinder-border-strong);
-	}
-
-	.preview {
-		display: block;
-		aspect-ratio: 16 / 10;
+	:global(.thumbnail) {
+		border-radius: var(--cinder-radius-md);
 		background: var(--cinder-surface-inset);
-		overflow: hidden;
 	}
 
-	.preview img,
-	.preview video {
-		width: 100%;
-		height: 100%;
+	:global(.thumbnail) video {
+		inline-size: 100%;
+		block-size: 100%;
 		object-fit: cover;
 		display: block;
 	}
 
-	.placeholder {
-		display: grid;
-		place-items: center;
-		height: 100%;
-		color: var(--cinder-text-muted);
-		font-size: var(--cinder-text-sm);
-	}
-
-	.body {
-		display: grid;
-		min-width: 0;
-		gap: var(--cinder-space-2);
-		padding: var(--cinder-space-3);
-	}
-
-	.meta {
-		display: grid;
-		gap: var(--cinder-space-1);
-		min-width: 0;
-	}
-
-	.name {
-		color: inherit;
-		font-weight: var(--cinder-font-semibold);
-		text-decoration: none;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.name:hover {
-		text-decoration: underline;
-	}
-
-	.detail {
-		color: var(--cinder-text-muted);
-		font-size: var(--cinder-text-sm);
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.actions {
-		display: flex;
-		flex-wrap: nowrap;
-		align-items: center;
-		justify-content: flex-end;
-		gap: var(--cinder-space-1);
-	}
-
-	.actions > :global(:last-child) {
-		margin-inline-start: auto;
-	}
-
-	.width {
-		width: 11rem;
-	}
-
-	.media {
+	:global(.cinder-grid-list__image) {
 		position: relative;
 	}
 
@@ -424,8 +347,6 @@
 		position: absolute;
 		inset-block-start: var(--cinder-space-2);
 		inset-inline-start: var(--cinder-space-2);
-		display: grid;
-		place-items: center;
 		padding: var(--cinder-space-1);
 		border-radius: var(--cinder-radius-sm);
 		background: var(--cinder-surface-raised);
@@ -434,27 +355,22 @@
 		transition: opacity 150ms;
 	}
 
-	.grid li:hover .select,
-	.grid li:focus-within .select,
-	.grid:has(li.selected) .select {
+	:global(.cinder-grid-list__item:hover) .select,
+	:global(.cinder-grid-list__item:focus-within) .select,
+	:global(.cinder-grid-list:has(.selected)) .select {
 		opacity: 1;
 	}
 
-	.docked {
-		position: fixed;
-		inset: auto 0 0;
-		z-index: 10;
+	:global(.cinder-grid-list__item.fresh) {
+		border-color: var(--cinder-border-contrast);
 	}
 
-	.dropzone {
-		position: fixed;
-		inset: var(--cinder-space-4);
-		display: grid;
-		place-items: center;
-		border: 2px dashed var(--cinder-border-strong);
-		border-radius: var(--cinder-radius-lg);
-		background: var(--cinder-surface-translucent);
-		font-size: var(--cinder-text-xl);
-		pointer-events: none;
+	:global(.cinder-grid-list__item.selected) {
+		border-color: var(--cinder-border-strong);
+		box-shadow: var(--cinder-shadow-md);
+	}
+
+	:global(.cinder-grid-list__actions .delete) {
+		margin-inline-start: auto;
 	}
 </style>

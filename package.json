@@ -5,18 +5,53 @@
 	"bin": {
 		"bb": "cli/bb.ts"
 	},
+	"imports": {
+		"#lib": "./src/lib/index.js",
+		"#lib/*": "./src/lib/*"
+	},
 	"scripts": {
-		"dev": "cf dev",
-		"build": "cf build",
-		"deploy": "cf deploy",
-		"typecheck": "cf workers types && tsc && tsc -p cli",
+		"dev": "vite dev",
+		"build": "vite build",
+		"preview": "vite preview",
+		"deploy": "bun run build && bun run migrate && wrangler deploy",
+		"migrate": "wrangler d1 migrations apply DB --remote",
+		"setup": "bun scripts/setup.ts",
+		"prepare": "svelte-kit sync || echo ''",
+		"types": "wrangler types",
+		"check": "wrangler types && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && tsc -p cli",
 		"bb": "bun cli/bb.ts"
 	},
+	"cloudflare": {
+		"bindings": {
+			"PUBLIC_URL": {
+				"description": "Origin that image links use, such as `https://images.example.com`. Add it as a custom domain on this Worker, or use the Worker's `workers.dev` URL."
+			},
+			"APP_URL": {
+				"description": "Origin of the web app, such as `https://app.example.com`. It must be a custom domain on this Worker, protected by a Cloudflare Access application. Leave it empty to serve images only."
+			},
+			"ACCESS_TEAM_DOMAIN": {
+				"description": "Your Zero Trust team domain, such as `example.cloudflareaccess.com`."
+			},
+			"ACCESS_AUD": {
+				"description": "The **Application Audience (AUD) tag** of the Access application that protects `APP_URL`."
+			}
+		}
+	},
 	"devDependencies": {
-		"@cloudflare/vite-plugin": "beta",
+		"@sveltejs/adapter-cloudflare": "^9.0.1",
+		"@sveltejs/kit": "^3.2.0",
+		"@sveltejs/vite-plugin-svelte": "^7.3.1",
 		"@types/bun": "^1.4.4",
+		"@types/node": "^24.0.0",
 		"cf": "^1.0.0-beta.28",
-		"typescript": "^7.0.2",
-		"vite": "^8.3.0"
+		"svelte": "^5.57.3",
+		"svelte-check": "^4.7.8",
+		"typescript": "^6.0.3",
+		"vite": "^8.3.8",
+		"wrangler": "^4.169.1"
+	},
+	"dependencies": {
+		"@lostgradient/cinder": "^0.30.0",
+		"jose": "^6.2.18"
 	}
 }

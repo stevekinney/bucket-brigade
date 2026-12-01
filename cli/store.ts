@@ -20,7 +20,7 @@ function required(name: string) {
 	const value = process.env[name];
 	if (!value) {
 		throw new CommandError(
-			`${name} is not set. Copy .env.example to ${ENV_FILE} and fill it in, or export it in your shell.`,
+			`${name} is not set. Run \`bun run setup\` to write ${ENV_FILE}, or export it in your shell.`,
 		);
 	}
 	return value;
@@ -196,7 +196,8 @@ export async function uploadFile(path: string, name = path, type?: string) {
 export async function deleteAsset(key: string) {
 	await cf(["r2", "objects", "delete", key, "--bucket-name", config.bucket, "--force", "--quiet"]);
 	// The Worker removes resized copies and the database rows, and refuses unless the original is already gone.
-	const response = await fetch(`${config.baseUrl}/${key}`, { method: "DELETE" });
+	// SvelteKit rejects a bodyless DELETE whose Origin isn't its own as a cross-site form submission.
+	const response = await fetch(`${config.baseUrl}/${key}`, { method: "DELETE", headers: { Origin: new URL(config.baseUrl).origin } });
 	const body = await response.text();
 	if (!response.ok) throw new CommandError(`Deleted ${key} from R2, but cleanup failed (${response.status}): ${body}`);
 	return JSON.parse(body) as { variants: string[]; purged: boolean };

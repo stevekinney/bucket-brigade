@@ -1,6 +1,6 @@
-import { variantUrl } from '../../../src/shared.ts';
+import { variantUrl } from './shared.ts';
 
-export { SIZES, variantUrl } from '../../../src/shared.ts';
+export { SIZES, variantUrl } from './shared.ts';
 
 export const srcset = (base: string, key: string, widths: number[]) =>
 	widths.map((width) => `${variantUrl(base, key, { width })} ${width}w`).join(', ');

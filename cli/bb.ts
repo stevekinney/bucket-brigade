@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { basename, extname } from "node:path";
 import { parseArgs } from "node:util";
-import { FITS, FORMATS, SIZES, snap, TRANSFORMABLE, type VariantOptions, variantUrl } from "../src/shared.ts";
+import { FITS, FORMATS, SIZES, snap, TRANSFORMABLE, type VariantOptions, variantUrl } from "../src/lib/shared.ts";
 import { CommandError, config, deleteAsset, getAsset, listAssets, syncAssets, toKey, uploadFile } from "./store.ts";
 
 const HELP = `bb — Bucket Brigade: shareable links for screenshots and videos

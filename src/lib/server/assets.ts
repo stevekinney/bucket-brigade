@@ -1,4 +1,5 @@
 import type { Asset, AssetKind, AssetPage } from '../assets.ts';
+import { cleanUpAsset } from './media.ts';
 
 interface AssetRow {
 	key: string;
@@ -142,9 +143,8 @@ export async function uploadAsset(env: Env, file: File) {
 	return (await getAsset(env.DB, key))!;
 }
 
-// The image Worker removes resized copies, the D1 rows and cached responses once the original is gone.
 export async function deleteAsset(env: Env, key: string) {
 	await env.BUCKET.delete(key);
-	const response = await env.MEDIA.fetch(`https://media.internal/${encodeURIComponent(key)}`, { method: 'DELETE' });
+	const response = await cleanUpAsset(key);
 	if (!response.ok) throw new Error(`Cleanup failed (${response.status}): ${await response.text()}`);
 }

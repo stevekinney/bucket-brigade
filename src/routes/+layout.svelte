@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { guardThemeTransitions, ToastRegion, trackInputModality } from '@lostgradient/cinder';
+	import { Container, guardThemeTransitions, ToastRegion, trackInputModality } from '@lostgradient/cinder';
 	import { onMount } from 'svelte';
 	import type { LayoutProps } from './$types';
 
@@ -21,9 +21,9 @@
 </svelte:head>
 
 <ToastRegion position="bottom-right">
-	<main class="shell">
+	<Container as="main" maxWidth="wide" class="shell">
 		{@render children()}
-	</main>
+	</Container>
 </ToastRegion>
 
 <style>
@@ -37,10 +37,7 @@
 		color: var(--cinder-text-default);
 	}
 
-	.shell {
-		box-sizing: border-box;
-		max-width: 1440px;
-		margin-inline: auto;
-		padding: var(--cinder-space-6) var(--cinder-space-4) 120px;
+	:global(.shell) {
+		padding-block: var(--cinder-space-6);
 	}
 </style>
