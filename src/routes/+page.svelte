@@ -42,9 +42,10 @@
 		}
 	}
 
-	let assets = $state<Asset[]>(data.page.assets);
-	let cursor = $state<string | null>(data.page.cursor);
-	let counts = $state(data.counts);
+	// Writable deriveds: local edits stick until `data` reloads.
+	let assets = $derived<Asset[]>(data.page.assets);
+	let cursor = $derived<string | null>(data.page.cursor);
+	let counts = $derived(data.counts);
 	let kind = $state<'all' | AssetKind>('all');
 	let loading = $state(false);
 	let uploading = $state(false);
