@@ -1,27 +1,21 @@
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { basename, extname, join } from "node:path";
+import { envFilePath, resolveSettings } from "../scripts/env-file.ts";
 
-const ENV_FILE = join(import.meta.dir, "..", ".env");
+const ROOT = join(import.meta.dirname, "..");
+const ENV_FILE = envFilePath(ROOT);
 
-// Bun only auto-loads .env from the cwd, and `bb` runs from anywhere.
-function loadEnv() {
-	try {
-		const text = readFileSync(ENV_FILE, "utf8");
-		for (const line of text.split("\n")) {
-			const match = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
-			if (match && process.env[match[1]] === undefined) process.env[match[1]] = match[2].replace(/^["']|["']$/g, "");
-		}
-	} catch {}
-}
-loadEnv();
+// Neither runtime auto-loads the env file when `bb` runs from another directory.
+const settings = resolveSettings(ROOT);
+for (const name of Object.keys(process.env)) if (!(name in settings)) delete process.env[name];
+Object.assign(process.env, settings);
+
+export class CommandError extends Error {}
 
 function required(name: string) {
 	const value = process.env[name];
 	if (!value) {
-		throw new CommandError(
-			`${name} is not set. Run \`bun run setup\` to write ${ENV_FILE}, or export it in your shell.`,
-		);
+		throw new CommandError(`${name} is not set. Run \`bun run setup\` to write ${ENV_FILE}, or export it in your shell.`);
 	}
 	return value;
 }
@@ -31,25 +25,10 @@ export const config = {
 	get baseUrl() {
 		return required("BUCKET_BRIGADE_URL").replace(/\/$/, "");
 	},
-	get bucket() {
-		return required("BUCKET_BRIGADE_BUCKET");
-	},
-	get accountId() {
-		return required("BUCKET_BRIGADE_ACCOUNT_ID");
-	},
-	get databaseId() {
-		return required("BUCKET_BRIGADE_DATABASE_ID");
-	},
 	get appUrl() {
 		return required("BUCKET_BRIGADE_APP_URL").replace(/\/$/, "");
 	},
 };
-
-const PROFILE = process.env.BUCKET_BRIGADE_PROFILE;
-
-// The project's pinned cf, since list parsing depends on its output format; fall back to whatever is on PATH.
-const projectCf = join(import.meta.dir, "..", "node_modules", ".bin", "cf");
-const CF = existsSync(projectCf) ? projectCf : "cf";
 
 export interface Asset {
 	key: string;
@@ -61,146 +40,103 @@ export interface Asset {
 	views?: number;
 }
 
-interface AssetRow {
+interface AppAsset {
 	key: string;
-	content_type: string;
+	contentType: string;
 	size: number;
 	name: string | null;
-	uploaded_at: number;
-	view_count: number;
+	uploadedAt: number;
+	viewCount: number;
 }
 
-interface RawObject {
-	key: string;
-	size: number;
-	last_modified: string;
-	http_metadata?: { contentType?: string };
-}
+const toAsset = (asset: AppAsset): Asset => ({
+	key: asset.key,
+	url: `${config.baseUrl}/${asset.key}`,
+	size: asset.size,
+	contentType: asset.contentType,
+	uploaded: new Date(asset.uploadedAt).toISOString(),
+	name: asset.name,
+	views: asset.viewCount,
+});
 
-export class CommandError extends Error {}
-
-async function cf(args: string[]) {
-	const command = [CF, ...args, ...(PROFILE ? ["--profile", PROFILE] : [])];
-	const proc = Bun.spawn(command, {
-		stdout: "pipe",
-		stderr: "pipe",
-		env: { ...process.env, CLOUDFLARE_ACCOUNT_ID: config.accountId },
-	});
-	const [stdout, stderr, code] = await Promise.all([
-		new Response(proc.stdout).text(),
-		new Response(proc.stderr).text(),
-		proc.exited,
-	]);
-	if (code !== 0) {
-		const output = stderr.trim() || stdout.trim();
-		const hint = /\b(401|403)\b|authenticat/i.test(output)
-			? `\n\ncf isn't authorized for account ${config.accountId}. Run \`cf auth whoami\` to check which login it's using, sign in with \`cf auth login\`, or set CLOUDFLARE_API_TOKEN to a token with R2 read and write access.`
-			: "";
-		throw new CommandError(`cf ${args.slice(0, 3).join(" ")} failed:\n${output}${hint}`);
+async function api<T>(path: string, init: RequestInit = {}, options: { allow404?: boolean } = {}): Promise<T | undefined> {
+	const headers = new Headers(init.headers);
+	// SvelteKit rejects form posts and bodyless deletes whose Origin isn't its own.
+	headers.set("Origin", new URL(config.appUrl).origin);
+	const id = process.env.BUCKET_BRIGADE_ACCESS_CLIENT_ID;
+	const secret = process.env.BUCKET_BRIGADE_ACCESS_CLIENT_SECRET;
+	if (id && secret) {
+		headers.set("CF-Access-Client-Id", id);
+		headers.set("CF-Access-Client-Secret", secret);
 	}
-	return { stdout, stderr };
+
+	const response = await fetch(`${config.appUrl}${path}`, { ...init, headers, redirect: "manual" });
+	if (options.allow404 && response.status === 404) return undefined;
+	if (response.ok) return (await response.json()) as T;
+
+	// Access answers a missing or rejected service token with a redirect to its login page.
+	if ([301, 302, 401, 403].includes(response.status)) {
+		throw new CommandError(
+			`The web app refused the request (${response.status}). Set BUCKET_BRIGADE_ACCESS_CLIENT_ID and BUCKET_BRIGADE_ACCESS_CLIENT_SECRET to a service token that the app's Access policy allows; \`bun run setup\` creates one, or saves one you were given.`,
+		);
+	}
+	throw new CommandError(`${init.method ?? "GET"} ${path} failed (${response.status}): ${(await response.text()).slice(0, 500)}`);
 }
 
-const toAsset = (object: RawObject): Asset => ({
-	key: object.key,
-	url: `${config.baseUrl}/${object.key}`,
-	size: object.size,
-	contentType: object.http_metadata?.contentType ?? "application/octet-stream",
-	uploaded: object.last_modified,
-});
-
-async function d1<T>(sql: string, params: unknown[] = []) {
-	const { stdout } = await cf(["d1", "query", config.databaseId, "--body", JSON.stringify({ sql, params })]);
-	const [result] = JSON.parse(stdout) as { results: T[] }[];
-	return result?.results ?? [];
-}
-
-const rowToAsset = (row: AssetRow): Asset => ({
-	key: row.key,
-	url: `${config.baseUrl}/${row.key}`,
-	size: Number(row.size),
-	contentType: row.content_type,
-	uploaded: new Date(Number(row.uploaded_at)).toISOString(),
-	name: row.name,
-	views: Number(row.view_count),
-});
-
-const INSERT_ASSET = "INSERT OR IGNORE INTO assets (key, content_type, size, name, uploaded_at) VALUES (?, ?, ?, ?, ?)";
-
-async function listObjects(options: { prefix?: string; delimiter?: string } = {}) {
-	const objects: RawObject[] = [];
-	let cursor: string | undefined;
-	do {
-		const args = ["r2", "objects", "list", "--bucket-name", config.bucket, "--per-page", "1000"];
-		if (options.prefix) args.push("--prefix", options.prefix);
-		if (options.delimiter) args.push("--delimiter", options.delimiter);
-		if (cursor) args.push("--cursor", cursor);
-		const { stdout, stderr } = await cf(args);
-		objects.push(...(JSON.parse(stdout || "[]") as RawObject[]));
-		// cf prints pagination state to stderr as `result_info: {...}`.
-		const info = stderr.match(/^result_info: (.*)$/m)?.[1];
-		const parsed = info ? (JSON.parse(info) as { cursor?: string; is_truncated?: boolean }) : {};
-		cursor = parsed.is_truncated ? parsed.cursor : undefined;
-	} while (cursor);
-	return objects;
-}
-
-/** Newest first, from the database. */
+/** Newest first. */
 export async function listAssets(options: { type?: string; limit?: number } = {}) {
-	const where = options.type ? "WHERE content_type LIKE ?" : "";
-	const params: unknown[] = options.type ? [`${options.type}/%`] : [];
-	const limit = options.limit ? ` LIMIT ${Math.max(1, Math.floor(options.limit))}` : "";
-	const rows = await d1<AssetRow>(`SELECT * FROM assets ${where} ORDER BY uploaded_at DESC, key${limit}`, params);
-	return rows.map(rowToAsset);
+	const assets: Asset[] = [];
+	let cursor: string | null = null;
+	do {
+		const params = new URLSearchParams();
+		if (options.type) params.set("kind", options.type);
+		if (cursor) params.set("cursor", cursor);
+		const page = (await api<{ assets: AppAsset[]; cursor: string | null }>(`/api/assets?${params}`))!;
+		assets.push(...page.assets.map(toAsset));
+		cursor = page.cursor;
+	} while (cursor && (!options.limit || assets.length < options.limit));
+	return options.limit ? assets.slice(0, Math.max(1, Math.floor(options.limit))) : assets;
 }
 
 export async function getAsset(key: string) {
-	const [row] = await d1<AssetRow>("SELECT * FROM assets WHERE key = ?", [key]);
-	if (!row) return undefined;
-	const variants = await listObjects({ prefix: `variants/${key}/` });
-	return { ...rowToAsset(row), variants: variants.map(toAsset) };
+	const asset = await api<AppAsset & { variants: { key: string; size: number }[] }>(`/api/assets/${encodeURIComponent(key)}`, {}, { allow404: true });
+	if (!asset) return undefined;
+	return { ...toAsset(asset), variants: asset.variants.map((variant) => ({ ...variant, url: `${config.baseUrl}/${variant.key}` })) };
 }
 
-/** Adds a database row for every original in R2 that lacks one, and reports rows whose original is gone. */
 export async function syncAssets() {
-	const objects = await listObjects({ delimiter: "/" });
-	const known = new Set((await d1<{ key: string }>("SELECT key FROM assets")).map((row) => row.key));
-	const missing = objects.filter((object) => !known.has(object.key));
-	for (const object of missing) {
-		await d1(INSERT_ASSET, [
-			object.key,
-			object.http_metadata?.contentType ?? "application/octet-stream",
-			object.size,
-			null,
-			Date.parse(object.last_modified),
-		]);
-	}
-	const inBucket = new Set(objects.map((object) => object.key));
-	return { added: missing.map((object) => object.key), orphaned: [...known].filter((key) => !inBucket.has(key)) };
+	return (await api<{ added: string[]; orphaned: string[] }>("/api/sync", { method: "POST" }))!;
 }
 
-export async function uploadFile(path: string, name = path, type?: string) {
-	const file = Bun.file(path);
-	if (!(await file.exists())) throw new CommandError(`No such file: ${path}`);
+const CONTENT_TYPES: Record<string, string> = {
+	".png": "image/png",
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+	".gif": "image/gif",
+	".webp": "image/webp",
+	".avif": "image/avif",
+	".svg": "image/svg+xml",
+	".mp4": "video/mp4",
+	".mov": "video/quicktime",
+	".webm": "video/webm",
+	".m4v": "video/x-m4v",
+	".pdf": "application/pdf",
+	".txt": "text/plain",
+	".json": "application/json",
+};
 
-	const hash = createHash("sha256").update(new Uint8Array(await file.arrayBuffer())).digest("hex").slice(0, 16);
-	const key = `${hash}${extname(name).toLowerCase()}`;
-	const contentType = (type || Bun.file(name).type).split(";")[0] || "application/octet-stream";
-
-	await cf(["r2", "objects", "put", key, "--bucket-name", config.bucket, "--file", path, "--content-type", contentType, "--quiet"]);
-	await d1(INSERT_ASSET, [key, contentType, file.size, basename(name), Date.now()]);
-	return { key, url: `${config.baseUrl}/${key}`, contentType };
+export async function uploadFile(path: string, name = basename(path), type?: string) {
+	if (!(await stat(path).catch(() => undefined))?.isFile()) throw new CommandError(`No such file: ${path}`);
+	const contentType = type || CONTENT_TYPES[extname(name).toLowerCase()] || "application/octet-stream";
+	const body = new FormData();
+	body.append("file", new Blob([await readFile(path)], { type: contentType }), name);
+	const { assets } = (await api<{ assets: AppAsset[] }>("/api/assets", { method: "POST", body }))!;
+	const asset = toAsset(assets[0]);
+	return { key: asset.key, url: asset.url, contentType: asset.contentType };
 }
-
 
 export async function deleteAsset(key: string) {
-	await cf(["r2", "objects", "delete", key, "--bucket-name", config.bucket, "--force", "--quiet"]);
-	// The Worker removes resized copies and the database rows, and refuses unless the original is already gone.
-	// SvelteKit rejects a bodyless DELETE whose Origin isn't its own as a cross-site form submission.
-	const response = await fetch(`${config.baseUrl}/${key}`, { method: "DELETE", headers: { Origin: new URL(config.baseUrl).origin } });
-	const body = await response.text();
-	if (!response.ok) throw new CommandError(`Deleted ${key} from R2, but cleanup failed (${response.status}): ${body}`);
-	return JSON.parse(body) as { variants: string[]; purged: boolean };
+	return (await api<{ variants: string[]; purged: boolean }>(`/api/assets/${encodeURIComponent(key)}`, { method: "DELETE" }))!;
 }
 
 /** Accepts a bare key or any Bucket Brigade URL, with or without query parameters. */

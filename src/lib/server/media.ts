@@ -40,12 +40,8 @@ const variantKey = (key: string, v: Variant) => {
 // Every response for an asset, original or variant, carries the same tag so one purge clears them all.
 const cacheTag = (key: string) => `asset-${key}`;
 
-// Unauthenticated on purpose: it only cleans up after an original that `cf` (and its login) already deleted.
-export async function cleanUpAsset(key: string) {
-	if (await env.BUCKET.head(key)) {
-		return new Response("Delete the original from R2 first", { status: 409 });
-	}
-
+// Removes an original, every resized copy and its database rows.
+export async function removeAsset(key: string) {
 	const variants: string[] = [];
 	let cursor: string | undefined;
 	do {
@@ -53,6 +49,7 @@ export async function cleanUpAsset(key: string) {
 		variants.push(...page.objects.map((object) => object.key));
 		cursor = page.truncated ? page.cursor : undefined;
 	} while (cursor);
+	await env.BUCKET.delete(key);
 	for (let i = 0; i < variants.length; i += 1000) await env.BUCKET.delete(variants.slice(i, i + 1000));
 
 	await env.DB.batch([
@@ -61,11 +58,8 @@ export async function cleanUpAsset(key: string) {
 	]);
 
 	// Workers Cache is off, so there is usually nothing to purge; this clears anything cached before it was.
-	// Workers Cache is off, so there is usually nothing to purge; this clears anything cached before it was.
 	const purge = typeof cache?.purge === "function" ? await cache.purge({ tags: [cacheTag(key)], pathPrefixes: [`/${key}`] }) : undefined;
-	const purged = purge?.success ?? true;
-
-	return Response.json({ variants, purged, errors: purge?.errors ?? [] }, { status: purged ? 200 : 502 });
+	return { variants, purged: purge?.success ?? true };
 }
 
 // A video plays as many Range requests; only the one that starts at byte 0 is a new view.
@@ -173,15 +167,13 @@ async function renderVariant(key: string, derived: string, variant: Variant, req
 
 // Serves `/<key>` on every hostname except the web app's.
 export async function serveMedia(request: Request) {
-	if (!["GET", "HEAD", "DELETE"].includes(request.method)) {
-		return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD, DELETE" } });
+	if (!["GET", "HEAD"].includes(request.method)) {
+		return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
 	}
 
 	const url = new URL(request.url);
 	const key = decodeURIComponent(url.pathname.slice(1));
 	if (!key || key.includes("/")) return new Response("Not found", { status: 404 });
-
-	if (request.method === "DELETE") return cleanUpAsset(key);
 
 	const variant = parseVariant(url.searchParams);
 	if (variant) return serveVariant(key, variant, request);

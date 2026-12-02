@@ -1,5 +1,7 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
+import { spawn } from "node:child_process";
 import { basename, extname } from "node:path";
+import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { FITS, FORMATS, SIZES, snap, TRANSFORMABLE, type VariantOptions, variantUrl } from "../src/lib/shared.ts";
 import { CommandError, config, deleteAsset, getAsset, listAssets, syncAssets, toKey, uploadFile } from "./store.ts";
@@ -12,7 +14,7 @@ Usage
   bb info <key|url>           Show an asset's metadata and saved resized copies
   bb url <key|url>            Print an asset's URL, optionally resized
   bb open <key|url>           Open an asset in the browser
-  bb delete <key|url...>      Delete assets and purge them from the edge cache
+  bb delete <key|url...>      Delete assets, their resized copies and their view history
   bb ui                       Open the web app
   bb sync                     Add database rows for files in R2 that lack one
 
@@ -93,11 +95,9 @@ function openInBrowser(url: string) {
 			: process.platform === "win32"
 				? ["cmd", "/c", "start", "", url]
 				: ["xdg-open", url];
-	try {
-		Bun.spawn(command, { stdout: "ignore", stderr: "ignore" });
-	} catch {
-		console.error(`Couldn't open a browser; visit ${url}`);
-	}
+	const child = spawn(command[0], command.slice(1), { stdio: "ignore", detached: true });
+	child.on("error", () => console.error(`Couldn't open a browser; visit ${url}`));
+	child.unref();
 }
 
 const formatSize = (bytes: number) => {
@@ -124,9 +124,10 @@ function requireArgs(min: number, usage: string) {
 async function confirm(message: string) {
 	if (values.yes) return true;
 	if (!process.stdin.isTTY) throw new CommandError("Refusing to delete without a terminal to confirm; pass --yes");
-	process.stdout.write(`${message} [y/N] `);
-	for await (const line of console) return /^y(es)?$/i.test(line.trim());
-	return false;
+	const prompt = createInterface({ input: process.stdin, output: process.stdout });
+	const answer = await prompt.question(`${message} [y/N] `);
+	prompt.close();
+	return /^y(es)?$/i.test(answer.trim());
 }
 
 const commands: Record<string, () => Promise<void>> = {

@@ -19,7 +19,9 @@ async function verifyAccess(request: Request) {
 	if (!keys) keySets.set(issuer, (keys = createRemoteJWKSet(new URL(`${issuer}/cdn-cgi/access/certs`))));
 	try {
 		const { payload } = await jwtVerify(token, keys, { issuer, audience: ACCESS_AUD });
-		return typeof payload.email === 'string' ? payload.email : undefined;
+		// A service token's JWT carries its client ID in `common_name` and no email.
+		if (typeof payload.email === 'string') return payload.email;
+		return typeof payload.common_name === 'string' ? `service-token:${payload.common_name}` : undefined;
 	} catch {
 		return undefined;
 	}
@@ -32,9 +34,9 @@ const isMediaRequest = (url: URL) =>
 export const handle: Handle = async ({ event, resolve }) => {
 	if (isMediaRequest(event.url)) return serveMedia(event.request);
 
-	const email = dev ? 'local@localhost' : await verifyAccess(event.request);
-	if (!email) error(403, 'Sign in through Cloudflare Access');
-	event.locals.email = email;
+	const identity = dev ? 'local@localhost' : await verifyAccess(event.request);
+	if (!identity) error(403, 'Sign in through Cloudflare Access');
+	event.locals.identity = identity;
 
 	return resolve(event);
 };

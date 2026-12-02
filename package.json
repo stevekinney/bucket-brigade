@@ -1,6 +1,7 @@
 {
 	"name": "bucket-brigade",
 	"private": true,
+	"license": "MIT",
 	"type": "module",
 	"bin": {
 		"bb": "cli/bb.ts"
@@ -13,8 +14,8 @@
 		"dev": "vite dev",
 		"build": "vite build",
 		"preview": "vite preview",
-		"deploy": "bun run build && bun run migrate && wrangler deploy",
-		"migrate": "wrangler d1 migrations apply DB --remote",
+		"deploy": "[ \"x$WORKERS_CI\" != x ] || bun run build && bun run migrate && wrangler deploy",
+		"migrate": "bun scripts/migrate.ts",
 		"setup": "bun scripts/setup.ts",
 		"prepare": "svelte-kit sync || echo ''",
 		"types": "wrangler types",
@@ -27,7 +28,7 @@
 				"description": "Origin that image links use, such as `https://images.example.com`. Add it as a custom domain on this Worker, or use the Worker's `workers.dev` URL."
 			},
 			"APP_URL": {
-				"description": "Origin of the web app, such as `https://app.example.com`. It must be a custom domain on this Worker, protected by a Cloudflare Access application. Leave it empty to serve images only."
+				"description": "URL of the web app: a custom domain on this Worker, such as `https://app.example.com`, or a path on its `workers.dev` hostname, such as `https://bucket-brigade.example.workers.dev/dashboard`. Protect it with a Cloudflare Access application. Leave it empty to serve images only."
 			},
 			"ACCESS_TEAM_DOMAIN": {
 				"description": "Your Zero Trust team domain, such as `example.cloudflareaccess.com`."

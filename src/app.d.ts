@@ -3,7 +3,8 @@ declare global {
 
 	namespace App {
 		interface Locals {
-			email: string;
+			/** The Access user's email, or `service-token:<client ID>`. */
+			identity: string;
 		}
 	}
 }

@@ -1,5 +1,4 @@
 import type { Asset, AssetKind, AssetPage } from '../assets.ts';
-import { cleanUpAsset } from './media.ts';
 
 interface AssetRow {
 	key: string;
@@ -22,6 +21,8 @@ const toAsset = (row: AssetRow): Asset => ({
 });
 
 const PAGE_SIZE = 48;
+
+const INSERT_ASSET = 'INSERT OR IGNORE INTO assets (key, content_type, size, name, uploaded_at) VALUES (?, ?, ?, ?, ?)';
 
 // Cursor is `<uploaded_at>:<key>`, so pages stay stable while new uploads arrive at the top.
 export async function listAssets(db: D1Database, options: { cursor?: string | null; kind?: AssetKind | null } = {}): Promise<AssetPage> {
@@ -137,14 +138,49 @@ export async function uploadAsset(env: Env, file: File) {
 	const key = await sha256Key(bytes, file.name);
 	const contentType = file.type.split(';')[0] || 'application/octet-stream';
 	if (!(await env.BUCKET.head(key))) await env.BUCKET.put(key, bytes, { httpMetadata: { contentType } });
-	await env.DB.prepare('INSERT OR IGNORE INTO assets (key, content_type, size, name, uploaded_at) VALUES (?, ?, ?, ?, ?)')
+	await env.DB.prepare(INSERT_ASSET)
 		.bind(key, contentType, bytes.byteLength, file.name, Date.now())
 		.run();
 	return (await getAsset(env.DB, key))!;
 }
 
-export async function deleteAsset(env: Env, key: string) {
-	await env.BUCKET.delete(key);
-	const response = await cleanUpAsset(key);
-	if (!response.ok) throw new Error(`Cleanup failed (${response.status}): ${await response.text()}`);
+export async function listVariants(bucket: R2Bucket, key: string) {
+	const variants: { key: string; size: number }[] = [];
+	let cursor: string | undefined;
+	do {
+		const page = await bucket.list({ prefix: `variants/${key}/`, cursor });
+		variants.push(...page.objects.map(({ key, size }) => ({ key, size })));
+		cursor = page.truncated ? page.cursor : undefined;
+	} while (cursor);
+	return variants;
+}
+
+/** Adds a row for every original in R2 that lacks one, and reports rows whose original is gone. */
+export async function syncAssets(env: Env) {
+	const objects: R2Object[] = [];
+	let cursor: string | undefined;
+	do {
+		const page = await env.BUCKET.list({ delimiter: '/', cursor, include: ['httpMetadata'] });
+		objects.push(...page.objects);
+		cursor = page.truncated ? page.cursor : undefined;
+	} while (cursor);
+
+	const { results } = await env.DB.prepare('SELECT key FROM assets').all<{ key: string }>();
+	const known = new Set(results.map((row) => row.key));
+	const missing = objects.filter((object) => !known.has(object.key));
+	if (missing.length) {
+		await env.DB.batch(
+			missing.map((object) =>
+				env.DB.prepare(INSERT_ASSET).bind(
+					object.key,
+					object.httpMetadata?.contentType ?? 'application/octet-stream',
+					object.size,
+					null,
+					object.uploaded.getTime(),
+				),
+			),
+		);
+	}
+	const inBucket = new Set(objects.map((object) => object.key));
+	return { added: missing.map((object) => object.key), orphaned: [...known].filter((key) => !inBucket.has(key)) };
 }

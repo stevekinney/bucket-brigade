@@ -5,12 +5,13 @@
 		Button,
 		Checkbox,
 		ConfirmDialog,
-		CopyButton,
+		Code,
 		DockedActionBar,
 		EmptyState,
 		GridList,
 		GridListItem,
 		Image,
+		LinkIcon,
 		LoadMore,
 		PageHeader,
 		Plus,
@@ -20,6 +21,7 @@
 		Select,
 		Stack,
 		Text,
+		Tooltip,
 		Trash2,
 		useToast,
 	} from '@lostgradient/cinder';
@@ -30,6 +32,15 @@
 
 	let { data }: PageProps = $props();
 	const toast = useToast();
+
+	async function copy(text: string, message: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			toast.show(message, { variant: 'success' });
+		} catch {
+			toast.show('Could not copy to the clipboard', { variant: 'danger' });
+		}
+	}
 
 	let assets = $state<Asset[]>(data.page.assets);
 	let cursor = $state<string | null>(data.page.cursor);
@@ -256,8 +267,16 @@
 						{asset.viewCount} {asset.viewCount === 1 ? 'view' : 'views'}, uploaded <RelativeTime date={asset.uploadedAt} />
 					{/snippet}
 					{#snippet actions()}
-						<CopyButton value={sharedUrl(asset)} label="Copy link" copiedLabel="Link copied" textVisible>Link</CopyButton>
-						<CopyButton value={markdown(asset)} label="Copy Markdown" copiedLabel="Markdown copied" textVisible>Markdown</CopyButton>
+						<Tooltip text="Copy link" describe={false}>
+							<Button variant="ghost" iconOnly aria-label="Copy link" onclick={() => copy(sharedUrl(asset), 'Link copied')}>
+								<LinkIcon class="cinder-icon-sm" />
+							</Button>
+						</Tooltip>
+						<Tooltip text="Copy Markdown" describe={false}>
+							<Button variant="ghost" iconOnly aria-label="Copy Markdown" onclick={() => copy(markdown(asset), 'Markdown copied')}>
+								<Code class="cinder-icon-sm" />
+							</Button>
+						</Tooltip>
 						<Button class="delete" variant="ghost-danger" iconOnly aria-label="Delete" onclick={() => (pendingDelete = [asset.key])}>
 							<Trash2 class="cinder-icon-sm" />
 						</Button>
@@ -328,8 +347,16 @@
 		inline-size: 11rem;
 	}
 
+	/* Bleeds the thumbnail to the card's edges, past GridListItem's padding. */
+	:global(.cinder-grid-list__item .cinder-grid-list__image) {
+		margin-block-start: calc(-1 * var(--cinder-space-4));
+		margin-inline: calc(-1 * var(--cinder-space-4));
+	}
+
 	:global(.thumbnail) {
-		border-radius: var(--cinder-radius-md);
+		overflow: hidden;
+		border-start-start-radius: calc(var(--cinder-radius-lg) - var(--cinder-border-width));
+		border-start-end-radius: calc(var(--cinder-radius-lg) - var(--cinder-border-width));
 		background: var(--cinder-surface-inset);
 	}
 

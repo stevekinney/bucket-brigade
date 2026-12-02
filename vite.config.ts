@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import adapter from '@sveltejs/adapter-cloudflare';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
-import { appBasePath, resolveWranglerConfig } from './scripts/wrangler-config.ts';
+import { appBasePath, assertDeployable, resolveWranglerConfig } from './scripts/wrangler-config.ts';
 
 // Cinder ships .svelte.ts source the dependency optimizer can't parse, but its CommonJS dependencies still need pre-bundling.
 const cinder = '@lostgradient/cinder';
@@ -22,6 +22,7 @@ export default defineConfig(({ command }) => {
 		optimizeDeps,
 		ssr: { noExternal: [cinder], optimizeDeps },
 		plugins: [
+			{ name: 'bucket-brigade:deployable', apply: 'build', buildStart: () => assertDeployable(import.meta.dirname) },
 			sveltekit({
 				compilerOptions: {
 					// Force runes mode for the project, except for libraries. Can be removed in svelte 6.
