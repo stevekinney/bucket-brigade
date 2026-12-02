@@ -1,6 +1,6 @@
 # Origin that image links use. Leave empty to use whichever host served the app.
 PUBLIC_URL=
-# Origin of the web app. It must be a custom domain on this Worker behind a Cloudflare Access application.
+# URL of the web app, behind a Cloudflare Access application: a custom domain, or a path such as https://bucket-brigade.example.workers.dev/dashboard.
 APP_URL=
 # Zero Trust team domain, such as example.cloudflareaccess.com.
 ACCESS_TEAM_DOMAIN=

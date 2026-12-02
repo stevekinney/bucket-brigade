@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
 	import {
 		BarChart,
@@ -43,14 +44,14 @@
 	async function remove() {
 		deleting = true;
 		deleteError = undefined;
-		const response = await fetch(`/api/assets/${encodeURIComponent(asset.key)}`, { method: 'DELETE' });
+		const response = await fetch(resolve('/api/assets/[key]', { key: asset.key }), { method: 'DELETE' });
 		deleting = false;
 		if (!response.ok) {
 			deleteError = `The server answered ${response.status}.`;
 			return;
 		}
 		toast.show('Deleted the file', { variant: 'success' });
-		await goto('/');
+		await goto(resolve('/'));
 	}
 
 	const place = (view: { city: string | null; region: string | null; country: string | null }) =>
@@ -74,7 +75,7 @@
 <Stack gap="var(--cinder-space-5)">
 	<PageHeader title={asset.name ?? asset.key} titleLines={1}>
 		{#snippet breadcrumbs()}
-			<Breadcrumbs label="Breadcrumb" items={[{ label: 'All files', href: '/' }, { label: asset.name ?? asset.key }]} />
+			<Breadcrumbs label="Breadcrumb" items={[{ label: 'All files', href: resolve('/') }, { label: asset.name ?? asset.key }]} />
 		{/snippet}
 		{#snippet actions()}
 			<CopyButton value={url} label="Copy link" copiedLabel="Link copied" textVisible>Copy link</CopyButton>
@@ -138,8 +139,8 @@
 				<Table caption="Top referrers" fit frameless>
 					<TableHeader>
 						<TableRow>
-							<TableHeaderCell>Referrer</TableHeaderCell>
-							<TableHeaderCell align="right">Views</TableHeaderCell>
+							<TableHeaderCell label="Referrer">Referrer</TableHeaderCell>
+							<TableHeaderCell label="Views" align="right">Views</TableHeaderCell>
 						</TableRow>
 					</TableHeader>
 					<TableBody>
@@ -156,8 +157,8 @@
 				<Table caption="Top countries" fit frameless>
 					<TableHeader>
 						<TableRow>
-							<TableHeaderCell>Country</TableHeaderCell>
-							<TableHeaderCell align="right">Views</TableHeaderCell>
+							<TableHeaderCell label="Country">Country</TableHeaderCell>
+							<TableHeaderCell label="Views" align="right">Views</TableHeaderCell>
 						</TableRow>
 					</TableHeader>
 					<TableBody>
@@ -176,11 +177,11 @@
 			<Table caption="Recent views" fit frameless stickyHeader>
 				<TableHeader>
 					<TableRow>
-						<TableHeaderCell>When</TableHeaderCell>
-						<TableHeaderCell>Referrer</TableHeaderCell>
-						<TableHeaderCell>Location</TableHeaderCell>
-						<TableHeaderCell>User agent</TableHeaderCell>
-						<TableHeaderCell>Size</TableHeaderCell>
+						<TableHeaderCell label="When">When</TableHeaderCell>
+						<TableHeaderCell label="Referrer">Referrer</TableHeaderCell>
+						<TableHeaderCell label="Location">Location</TableHeaderCell>
+						<TableHeaderCell label="User agent">User agent</TableHeaderCell>
+						<TableHeaderCell label="Size">Size</TableHeaderCell>
 					</TableRow>
 				</TableHeader>
 				<TableBody>

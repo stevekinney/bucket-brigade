@@ -4,17 +4,14 @@ Bucket Brigade gives screenshots and screen recordings a permanent, shareable UR
 
 It's one Cloudflare Worker and a CLI:
 
-- **Worker:** a SvelteKit app in `src/`. On the web app's hostname it serves the app, behind Cloudflare Access, for browsing, uploading, deleting, and reading view stats. On every other hostname it serves files at `/<key>` and records views.
+- **Worker:** a SvelteKit app in `src/`. At the web app's URL it serves the app, behind Cloudflare Access, for browsing, uploading, deleting, and reading view stats. Everywhere else it serves files at `/<key>` and records views.
 - **`bb` CLI:** in `cli/`. It uploads, lists, and deletes from the terminal.
 
 ## Deploy your own
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/stevekinney/bucket-brigade)
 
-You need a Cloudflare account with [Images](https://developers.cloudflare.com/images/) turned on for resizing. The web app also needs:
-
-- a domain on that account, for the app's hostname
-- [Zero Trust](https://developers.cloudflare.com/cloudflare-one/) turned on, so Cloudflare Access can protect the app
+You need a Cloudflare account with [Images](https://developers.cloudflare.com/images/) turned on for resizing. The web app also needs [Zero Trust](https://developers.cloudflare.com/cloudflare-one/) turned on, so Cloudflare Access can protect it. No domain is needed: without one, images are served from the Worker's `workers.dev` hostname and the app from `/dashboard` on that hostname.
 
 There are two ways to deploy.
 
@@ -33,13 +30,13 @@ It signs you in to Wrangler if needed and asks for:
 
 - the Worker name
 - a hostname for image links, or blank to use `workers.dev`
-- a hostname for the web app, or blank to skip the app
+- a hostname for the web app, blank to use `/dashboard` on `workers.dev`, or `none` to skip the app
 - the email address allowed to sign in
 
 Then it does the rest:
 
 - creates the R2 bucket and D1 database
-- creates an Access application for the app's hostname that allows only that email address
+- creates an Access application for the app's URL that allows only that email address
 - writes everything to `.env`, applies the database migrations, and deploys
 
 Run it again at any time. It reuses whatever already exists. Creating the Access application uses the `cf` CLI, so sign it in first with `bunx cf auth login`.
@@ -48,9 +45,10 @@ Run it again at any time. It reuses whatever already exists. Creating the Access
 
 The button copies the repository into your GitHub account, creates the bucket and database, and deploys on every push. Afterward:
 
-- Add custom domains for images and the app under the Worker's **Domains & Routes**.
-- Create a self-hosted Access application for the app's hostname with an allow policy.
+- Create a self-hosted Access application for the app's URL with an allow policy. With no domain, that's `<worker>.<subdomain>.workers.dev/dashboard`.
 - Set the Worker variables in the next section.
+- When the app lives under a path, also set `BUCKET_BRIGADE_APP_URL` to the same URL as a build variable under the Worker's **Settings › Build**, since SvelteKit bakes the base path into the build. Then retry the latest build.
+- To use your own domains instead, add them under the Worker's **Domains & Routes**.
 
 Until `APP_URL` and both Access values are set, the Worker serves files and refuses every request to the app.
 
@@ -61,7 +59,7 @@ The Worker reads four values. They aren't in `wrangler.jsonc`, so redeploys neve
 | Worker variable | `.env` name | What it is |
 | --- | --- | --- |
 | `PUBLIC_URL` | `BUCKET_BRIGADE_URL` | Origin for image links. Without it, the app links to its own hostname, which serves files too |
-| `APP_URL` | `BUCKET_BRIGADE_APP_URL` | Origin of the web app. Only this hostname serves the app |
+| `APP_URL` | `BUCKET_BRIGADE_APP_URL` | URL of the web app: a hostname of its own, or a hostname plus a path such as `/dashboard`. Only this URL serves the app |
 | `ACCESS_TEAM_DOMAIN` | `BUCKET_BRIGADE_ACCESS_TEAM_DOMAIN` | Zero Trust team domain, such as `example.cloudflareaccess.com` |
 | `ACCESS_AUD` | `BUCKET_BRIGADE_ACCESS_AUD` | The Access application's audience tag |
 
@@ -113,7 +111,7 @@ Each file's key is the first 16 hex characters of its SHA-256 hash, plus its ext
 
 ## The web app
 
-The app answers only on `APP_URL`, which a Cloudflare Access application protects. The app also verifies the Access token (`Cf-Access-Jwt-Assertion`) against the team's signing keys, so a request that somehow skipped Access still gets a 403. Every other hostname, including `workers.dev`, serves files only.
+The app answers only at `APP_URL`, which a Cloudflare Access application protects. The app also verifies the Access token (`Cf-Access-Jwt-Assertion`) against the team's signing keys, so a request that somehow skipped Access still gets a 403. When `APP_URL` has a path, such as `https://bucket-brigade.example.workers.dev/dashboard`, the same hostname serves files everywhere outside that path, and the Access application covers only the path.
 
 - **Gallery:** every asset appears newest first, 48 at a time, with view counts. Images show as 640px thumbnails, and videos play on hover. The buttons at the top filter by images or videos.
 - **Copying:** each card has buttons that copy the link or a Markdown embed, at the width chosen in the link-width menu. The app remembers that width between visits.
@@ -159,7 +157,7 @@ To make every request reach the Worker, Workers Cache is off and responses carry
 
 ## How it works
 
-- **Routing:** `src/hooks.server.ts` sends any request that isn't for `APP_URL` to `src/lib/server/media.ts`, before SvelteKit routing or the Access check runs. Key-shaped paths (`/<16 hex characters>.<ext>`) go there on every hostname.
+- **Routing:** `src/hooks.server.ts` sends any request outside `APP_URL` to `src/lib/server/media.ts`, before SvelteKit routing or the Access check runs. Key-shaped paths (`/<16 hex characters>.<ext>`) go there on every hostname. The build sets SvelteKit's base path from `APP_URL`'s path, and the `reroute` hook in `src/hooks.ts` keeps SvelteKit from 404ing file paths outside that base before `handle` sees them. `bun run dev` always serves the app at the root.
 - **Originals:** stored in R2 at `<hash>.<ext>`. They're served with their ETag and with support for Range requests.
 - **Resized copies:** stored at `variants/<key>/<params>.<format>`, for example `variants/ac116eaace465637.png/w256-q85.webp`.
   - On a miss, the Worker resizes the original with the [Images binding](https://developers.cloudflare.com/images/optimization/binding/) and returns the result. It writes the result to R2 in the background.
@@ -173,8 +171,8 @@ To make every request reach the Worker, Workers Cache is off and responses carry
 
 | Variable | Used by | Default |
 | --- | --- | --- |
-| `BUCKET_BRIGADE_URL` | `bb`; deploy adds its hostname as a custom domain | required by `bb` |
-| `BUCKET_BRIGADE_APP_URL` | `bb ui`; deploy adds its hostname as a custom domain | none; no app |
+| `BUCKET_BRIGADE_URL` | `bb`; deploy adds its hostname as a custom domain unless it's `workers.dev` | required by `bb` |
+| `BUCKET_BRIGADE_APP_URL` | `bb ui`; the build takes the app's base path from it, and deploy adds its hostname as a custom domain unless it's `workers.dev` | none; no app |
 | `BUCKET_BRIGADE_ACCOUNT_ID` | `bb`, deploy | required by `bb` |
 | `BUCKET_BRIGADE_BUCKET` | `bb`, deploy | `bucket-brigade` |
 | `BUCKET_BRIGADE_DATABASE_ID` | `bb`, deploy | required by `bb` |

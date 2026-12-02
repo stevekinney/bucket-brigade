@@ -3,6 +3,7 @@ import { error } from '@sveltejs/kit';
 import type { Handle } from '@sveltejs/kit/hooks';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { serveMedia } from '#lib/server/media.ts';
+import { inApp } from '#lib/base.ts';
 import { appHost, settings } from '#lib/server/settings.ts';
 
 const keySets = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
@@ -24,8 +25,9 @@ async function verifyAccess(request: Request) {
 	}
 }
 
-// Only the app's own hostname reaches SvelteKit; every other hostname serves files.
-const isMediaRequest = (url: URL) => KEY_PATH.test(url.pathname) || (!dev && url.host !== appHost());
+// Only APP_URL's hostname and path reach SvelteKit; everything else serves files.
+const isMediaRequest = (url: URL) =>
+	KEY_PATH.test(url.pathname) || !inApp(url.pathname) || (!dev && url.host !== appHost());
 
 export const handle: Handle = async ({ event, resolve }) => {
 	if (isMediaRequest(event.url)) return serveMedia(event.request);

@@ -36,6 +36,8 @@ function ask(question: string, fallback?: string) {
 	return answer || fallback || '';
 }
 
+const APP_PATH = '/dashboard';
+const isWorkersDev = (url: string) => new URL(url).host.endsWith('.workers.dev');
 const toOrigin = (input: string) => (input ? new URL(/^https?:\/\//.test(input) ? input : `https://${input}`).origin : '');
 // `cf` prints a `result_info:` line before the JSON in list output.
 const parseJson = <T>(text: string): T => JSON.parse(text.slice(text.search(/[[{]/)));
@@ -59,10 +61,17 @@ if (!get('ACCOUNT_ID')) {
 set('WORKER', ask('Worker name', get('WORKER') ?? 'bucket-brigade'));
 set('BUCKET', ask('R2 bucket name', get('BUCKET') ?? get('WORKER')));
 set('DATABASE', ask('D1 database name', get('DATABASE') ?? get('WORKER')));
-const imageOrigin = toOrigin(ask('Hostname for image links, on a zone in this account (blank for workers.dev)', get('URL') && new URL(get('URL')!).host));
-const appOrigin = toOrigin(ask('Hostname for the web app, on a zone in this account (blank to skip the app)', get('APP_URL') && new URL(get('APP_URL')!).host));
+const hostOf = (url?: string) => (url && !isWorkersDev(url) ? new URL(url).host : undefined);
+const imageOrigin = toOrigin(ask('Hostname for image links, on a zone in this account (blank for workers.dev)', hostOf(get('URL'))));
+const appAnswer = ask(
+	`Hostname for the web app, on a zone in this account (blank for workers.dev${APP_PATH}, "none" to skip the app)`,
+	hostOf(get('APP_URL'))
+);
+const wantsApp = appAnswer.toLowerCase() !== 'none';
+const appOrigin = wantsApp ? toOrigin(appAnswer) : '';
 if (imageOrigin) set('URL', imageOrigin);
 if (appOrigin) set('APP_URL', appOrigin);
+if (!wantsApp) delete saved.BUCKET_BRIGADE_APP_URL;
 save();
 
 if (!run(wrangler('r2', 'bucket', 'info', get('BUCKET')!, '--json'), { allowFailure: true }).ok) {
@@ -78,8 +87,9 @@ if (!database.ok) {
 set('DATABASE_ID', parseJson<{ uuid: string }>(database.stdout).uuid);
 save();
 
-if (appOrigin) {
-	const host = new URL(appOrigin).host;
+function setUpAccess(appUrl: string) {
+	const { host, pathname } = new URL(appUrl);
+	const domain = `${host}${pathname.replace(/\/$/, '')}`;
 	const organization = run(cf('zero-trust', 'organization', 'get'), { allowFailure: true });
 	if (!organization.ok) {
 		console.error(
@@ -90,14 +100,14 @@ if (appOrigin) {
 	set('ACCESS_TEAM_DOMAIN', parseJson<{ auth_domain: string }>(organization.stdout).auth_domain);
 
 	const applications = parseJson<{ domain: string; aud: string }[]>(run(cf('zero-trust', 'access', 'applications', 'list')).stdout);
-	let application = applications.find((candidate) => candidate.domain === host);
+	let application = applications.find((candidate) => candidate.domain === domain);
 	if (!application) {
 		const email = ask('Email address allowed to sign in to the web app');
 		if (!email) throw new Error('The web app needs at least one email address to allow');
-		console.log(`Creating an Access application for ${host}`);
+		console.log(`Creating an Access application for ${domain}`);
 		const body = {
 			name: get('WORKER'),
-			domain: host,
+			domain,
 			type: 'self_hosted',
 			session_duration: '720h',
 			policies: [{ name: `Allow ${email}`, decision: 'allow', include: [{ email: { email } }] }],
@@ -114,17 +124,20 @@ run(['bun', 'run', 'migrate'], { interactive: true });
 const deploy = run(wrangler('deploy'));
 console.log(deploy.output.trim());
 
-if (!imageOrigin) {
-	const workersDev = deploy.output.match(/https:\/\/[\w.-]+\.workers\.dev/)?.[0];
-	if (workersDev) {
-		set('URL', workersDev);
-		save();
-		console.log(`\nRedeploying so the app links to ${workersDev}`);
-		run(['bun', 'run', 'build']);
-		run(wrangler('deploy'));
-	}
+const workersDev = deploy.output.match(/https:\/\/[\w.-]+\.workers\.dev/)?.[0];
+if ((!imageOrigin || (wantsApp && !appOrigin)) && !workersDev) throw new Error('Could not find the workers.dev URL in the deploy output');
+if (!imageOrigin) set('URL', workersDev!);
+if (wantsApp && !appOrigin) set('APP_URL', `${workersDev}${APP_PATH}`);
+if (wantsApp) setUpAccess(get('APP_URL')!);
+save();
+
+// The first deploy has neither the workers.dev URL nor the Access values, so deploy again with them.
+if (wantsApp || !imageOrigin) {
+	console.log('\nRedeploying with the final settings');
+	run(['bun', 'run', 'build']);
+	run(wrangler('deploy'));
 }
 
-console.log(`\nImages: ${get('URL') ?? 'see the workers.dev URL above'}`);
-if (appOrigin) console.log(`Web app: ${appOrigin}`);
+console.log(`\nImages: ${get('URL')}`);
+if (wantsApp) console.log(`Web app: ${get('APP_URL')}`);
 console.log('\nSettings are saved in .env. Run `bun link` to put the `bb` CLI on your PATH, and `bunx cf auth login` if `bb` asks you to sign in.');

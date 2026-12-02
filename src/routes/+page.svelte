@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
 	import {
 		AspectRatio,
 		Button,
@@ -72,7 +73,7 @@
 		const params = new URLSearchParams();
 		if (next) params.set('cursor', next);
 		if (kind !== 'all') params.set('kind', kind);
-		const response = await fetch(`/api/assets?${params}`);
+		const response = await fetch(`${resolve('/api/assets')}?${params}`);
 		if (!response.ok) throw new Error(`Couldn't load assets (${response.status})`);
 		return (await response.json()) as AssetPage;
 	}
@@ -102,7 +103,7 @@
 		try {
 			const body = new FormData();
 			for (const file of files) body.append('file', file, file.name || `pasted-${Date.now()}.png`);
-			const response = await fetch('/api/assets', { method: 'POST', body });
+			const response = await fetch(resolve('/api/assets'), { method: 'POST', body });
 			if (!response.ok) throw new Error(await response.text());
 			const { assets: uploaded } = (await response.json()) as { assets: Asset[] };
 			const added = uploaded.filter((asset) => !assets.some((existing) => existing.key === asset.key));
@@ -128,7 +129,7 @@
 		const keys = pendingDelete;
 		const failed: string[] = [];
 		for (const key of keys) {
-			const response = await fetch(`/api/assets/${encodeURIComponent(key)}`, { method: 'DELETE' });
+			const response = await fetch(resolve('/api/assets/[key]', { key }), { method: 'DELETE' });
 			if (!response.ok) failed.push(key);
 		}
 		const removed = new Set(keys.filter((key) => !failed.includes(key)));
@@ -224,7 +225,7 @@
 		<GridList minColumnWidth="16rem" aria-label="Files">
 			{#each assets as asset (asset.key)}
 				<GridListItem
-					href={`/assets/${asset.key}`}
+					href={resolve('/assets/[key]', { key: asset.key })}
 					class={[fresh.has(asset.key) && 'fresh', selected.has(asset.key) && 'selected'].filter(Boolean).join(' ')}
 				>
 					{#snippet image()}

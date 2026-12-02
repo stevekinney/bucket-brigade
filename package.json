@@ -51,7 +51,7 @@
 		"wrangler": "^4.169.1"
 	},
 	"dependencies": {
-		"@lostgradient/cinder": "^0.30.0",
+		"@lostgradient/cinder": "^0.31.0",
 		"jose": "^6.2.18"
 	}
 }

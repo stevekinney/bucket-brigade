@@ -7,13 +7,24 @@ export const GENERATED_CONFIG = 'wrangler.local.json';
 
 const isWorkersDev = (host: string) => host.endsWith('.workers.dev');
 
-// Layers a deployment's BUCKET_BRIGADE_* values from `.env` (or the environment) over the committed wrangler.jsonc.
-export function resolveWranglerConfig(root: string): string | undefined {
+function readValues(root: string) {
 	const file = join(root, '.env');
 	const values: Record<string, string | undefined> = {
 		...(existsSync(file) ? parseEnv(readFileSync(file, 'utf8')) : {}),
 		...process.env,
 	};
+	return values;
+}
+
+// The web app's base path, from the path part of BUCKET_BRIGADE_APP_URL (e.g. `/dashboard`), or '' for a whole hostname.
+export function appBasePath(root: string) {
+	const url = readValues(root).BUCKET_BRIGADE_APP_URL;
+	return url ? new URL(url).pathname.replace(/\/+$/, '') : '';
+}
+
+// Layers a deployment's BUCKET_BRIGADE_* values from `.env` (or the environment) over the committed wrangler.jsonc.
+export function resolveWranglerConfig(root: string): string | undefined {
+	const values = readValues(root);
 	const value = (name: string) => values[`BUCKET_BRIGADE_${name}`] || undefined;
 	if (!Object.keys(values).some((name) => name.startsWith('BUCKET_BRIGADE_') && values[name])) return undefined;
 
