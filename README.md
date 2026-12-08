@@ -9,75 +9,60 @@ It's one Cloudflare Worker and a CLI:
 
 ## Deploy your own
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/stevekinney/bucket-brigade)
+Run the setup wizard to deploy from your terminal. Use the [Deploy to Cloudflare button](#with-the-deploy-to-cloudflare-button) if you want pushes to your own GitHub repository to trigger deployments.
 
-You need a Cloudflare account with [Images](https://developers.cloudflare.com/images/) turned on for resizing. The web app also needs [Zero Trust](https://developers.cloudflare.com/cloudflare-one/) turned on, so Cloudflare Access can protect it. No domain is needed: without one, images are served from the Worker's `workers.dev` hostname and the app from `/dashboard` on that hostname.
+### Before you start
 
-There are two ways to deploy.
+- Install [Git](https://git-scm.com/downloads), [Node.js 24](https://nodejs.org/en/download), and [Bun](https://bun.sh/docs/installation) on the machine where you’ll run setup.
+- In your Cloudflare account, activate [R2](https://developers.cloudflare.com/r2/get-started/) and register a [`workers.dev` subdomain](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/). The default setup serves files from the Worker’s hostname and puts the dashboard at `/dashboard`. You can use custom hostnames on a zone in the same Cloudflare account.
+- Set up [Cloudflare Zero Trust](https://developers.cloudflare.com/cloudflare-one/) if you want the dashboard and CLI. The wizard can also deploy a files-only Worker. Enable [Cloudflare Images](https://developers.cloudflare.com/images/optimization/binding/) for image resizing.
 
-### With the setup script
+### With the setup wizard
 
-Clone the repository, install, and run setup in your own terminal:
+Run these commands in your terminal. The two login commands open your browser. You can skip `cf auth login` for a files-only deployment.
 
 ```sh
 git clone https://github.com/stevekinney/bucket-brigade.git
 cd bucket-brigade
-bun install
+bun install --frozen-lockfile
+bunx wrangler login
+bunx cf auth login
 bun run setup
 ```
 
-Setup asks which of three modes to run, or takes `--mode`:
+Press Enter to pick `new`. Choose your Worker name and press Enter to use the same name for R2 and D1. Keep the default hostnames to use `workers.dev`, or enter separate custom hostnames for the public files and dashboard. For a dashboard, enter the email address allowed to sign in. The wizard shows you the resources it will use before it makes changes.
 
-- **`new`:** deploys a Bucket Brigade of your own. It creates the R2 bucket, D1 database, Access application and service token, applies the migrations, and deploys. Without custom domains, images come from the Worker's `workers.dev` hostname and the app from `/dashboard` on it.
-- **`finish`:** sets up a Worker that's already deployed, such as one from the Deploy button. It asks for the Worker's name, image URL and app URL, creates or reuses the Access application and service token, and sets the four [Worker variables](#worker-variables) on the Worker as secrets, which no later deploy overwrites. It doesn't redeploy. When the app lives under a path the Worker wasn't built with, it says so and explains how to rebuild.
-- **`connect`:** points `bb` at a deployment someone else runs. It asks for the image URL, the app URL, and the service token's client ID and secret they gave you, saves them, and checks them with a request to the app's API.
-
-In `new` mode it signs you in to Wrangler if needed and asks for:
-
-- the Worker name, R2 bucket name and D1 database name
-- a hostname for image links, or blank to use `workers.dev`
-- a hostname for the web app, blank to use `/dashboard` on `workers.dev`, or `none` to skip the app
-- the email address allowed to sign in
-
-Before it changes anything in Cloudflare, setup prints the Worker, bucket, database and hostnames it's about to use, and whether the bucket and database are new or existing. Run it again at any time: it reuses whatever the env file already names. Anything else that already exists belongs to another deployment until you say otherwise, so setup asks before deploying over an existing Worker, binding to an existing bucket or database, or moving a hostname that's already a custom domain of another Worker. Without a terminal, or with `--yes`, it refuses instead. Each of those questions defaults to no.
-
-Setup also guards the env file. When the file holds another mode's settings, such as a `new` deployment's when you run `connect`, setup asks before overwriting them, refuses without a terminal, and points you at `BUCKET_BRIGADE_ENV_FILE` to use a separate file.
-
-Setting up Access uses the `cf` CLI, so sign it in first with `bunx cf auth login`. The Access application is named after the Worker, and the service token is named `<worker>-cli`. When the application already exists, setup turns any of its app-only policies into reusable policies, which keeps their IDs, then adds a reusable `bb CLI` policy for the token, reusing the one from an earlier run if there is one. It backs the application up to `.wrangler/access-application-<id>.json` first, and if the update drops a policy, it puts the previous policies back and stops.
-
-Every question has a flag, and `--yes` accepts the default for anything not given, so setup can run without prompts:
-
-| Flag | Answers |
-| --- | --- |
-| `--mode` | `new`, `finish` or `connect` |
-| `--account-id` | the Cloudflare account, when Wrangler can use several |
-| `--worker`, `--bucket`, `--database` | resource names |
-| `--image-host` | the hostname for image links, blank or `workers.dev` for `workers.dev`; the image URL in `finish` and `connect` |
-| `--app-host` | the app's hostname, blank for `workers.dev/dashboard`, or `none`; the app URL in `finish` and `connect` |
-| `--email` | the email address the Access application allows |
-| `--client-id` | the service token's client ID, in `connect` |
-
-```sh
-bun run setup -- --mode new --yes --account-id <account-id> --worker my-images --bucket my-images --database my-images --email you@example.com
-```
-
-Setup never takes a secret as a flag. In `connect` mode it reads the client secret with echo off, or from stdin when stdin isn't a terminal, so you can pipe it in. When stdin isn't a terminal, every other answer has to come from a flag or a default.
+Use `finish` to configure an existing Worker, or `connect` to use the CLI with someone else’s deployment. Run `bun run setup -- --help` for flags and noninteractive usage. For another deployment from the same clone, set `BUCKET_BRIGADE_ENV_FILE=.env.another-deployment` on setup and subsequent commands so each deployment has its own settings.
 
 ### With the Deploy to Cloudflare button
 
-The button copies the repository into your GitHub account, creates the bucket and database, and deploys on every push. Its build runs `bun run build`, then `bun run deploy`, which applies any new D1 migrations before deploying. If you change the build's deploy command and it stops running migrations, run `bunx wrangler d1 migrations apply DB --remote` once, or set the deploy command back to `bun run deploy`.
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/stevekinney/bucket-brigade)
 
-Afterward, run `bun run setup -- --mode finish` from a clone to set up Access and the Worker variables. To do it by hand instead:
+The button copies the repository, provisions R2 and D1, and sets up Workers Builds. Keep `bun run build` and `bun run deploy` as the build and deploy commands so changes apply D1 migrations before publishing. [Cloudflare’s Deploy button documentation](https://developers.cloudflare.com/workers/platform/deploy-buttons/) describes what gets provisioned.
 
-- Create a self-hosted Access application for the app's URL with an allow policy. With no domain, that's `<worker>.<subdomain>.workers.dev/dashboard`.
-- Set the Worker variables in the next section.
+After the first build succeeds, clone your copy, install, and sign in with both commands above. Run `bun run setup -- --mode finish` with the actual Worker name and public file origin from the dashboard. Accept the suggested `/dashboard` URL if you’re using `workers.dev`. If you chose custom domains, add them under the Worker’s Domains & Routes first.
 
-Either way:
+For a dashboard URL with a path, set `BUCKET_BRIGADE_APP_URL` to that full URL in Settings › Build › Build variables and secrets, then retry the latest build. The build uses the path for dashboard routes and assets. The wizard configures runtime settings separately. Until the Access setup and path build are in place, you can expect dashboard verification to be pending. To wire Access by hand, create a [self-hosted Access application](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) for the dashboard URL and set the Worker variables below.
 
-- When the app lives under a path, set `BUCKET_BRIGADE_APP_URL` to the same URL as `APP_URL` under the Worker's **Settings › Build › Build variables and secrets**, since SvelteKit bakes the base path into the build. Then retry the latest build. On Workers Builds, that build variable only sets the base path: the Worker's variables and domains stay as you set them in the dashboard.
-- To use your own domains instead, add them under the Worker's **Domains & Routes**.
+### Verify your deployment
 
-Until `APP_URL` and both Access values are set, the Worker serves files and refuses every request to the app.
+For a dashboard deployment, open the dashboard URL printed by setup and sign in with the email you entered. Run `bun run bb -- list` from the clone. An empty list is expected on a new deployment. Upload a disposable screenshot, open its public link while signed out, and add `?w=640` if you enabled Images. Delete the screenshot when you’re done. Use the same `BUCKET_BRIGADE_ENV_FILE` throughout if you picked a separate settings file.
+
+For a files-only deployment, upload a uniquely named test image to your bucket from the Cloudflare R2 dashboard. In a signed-out browser, open the public files URL printed by setup with `/<object-key>` appended. Once the image loads, delete the test object from R2.
+
+### Setup prompt for a coding assistant
+
+Copy this prompt into your assistant from a clone of Bucket Brigade.
+
+```text
+Help me deploy this Bucket Brigade repository to my Cloudflare account. Read README.md and .claude/skills/setup/SKILL.md first. Ask whether I’m creating a new Worker, finishing a Deploy to Cloudflare copy, or connecting the CLI to an existing deployment. Use workers.dev by default and ask before choosing custom domains.
+
+Check that I have Node.js 24, Bun, an R2 subscription, and a workers.dev subdomain. For a dashboard, help me check Zero Trust and choose the email allowed to sign in. For image resizing, help me check Cloudflare Images.
+
+Give me the exact commands for my selected mode and identify any dashboard steps I need to do. I will run the login and setup commands in my own terminal. Keep credentials in my terminal and Cloudflare account. Never ask me to share a token, a client secret, or an env file.
+
+For an existing Deploy to Cloudflare copy with a dashboard path, walk me through setting BUCKET_BRIGADE_APP_URL in Workers Builds and retrying the build. Use the README verification steps for the deployment mode I chose. Report which checks passed and any step still pending.
+```
 
 ### Worker variables
 

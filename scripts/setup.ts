@@ -1,67 +1,13 @@
 /// <reference types="bun" />
-// Deploys a new Bucket Brigade, finishes one deployed some other way, or connects `bb` to someone else's.
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { parseArgs } from 'node:util';
 import { experimental_readRawConfig } from 'wrangler';
+import { APP_PATH, ask, chooseMode, confirm, fail, flags, heading, httpsUrl, interactive, next, readSecret, renderPlan, showUrls, tty, type Mode } from './setup-terminal.ts';
 import { ENV_FILE_VARIABLE, envFilePath, readEnvFile, withoutSettings } from './env-file.ts';
-
 const ROOT = join(import.meta.dirname, '..');
 const ENV_FILE = envFilePath(ROOT);
 const ENV_FILE_NAME = relative(ROOT, ENV_FILE);
-const APP_PATH = '/dashboard';
-const MODES = ['new', 'finish', 'connect'] as const;
-type Mode = (typeof MODES)[number];
-
-const HELP = `bun run setup [-- options]
-
-Modes
-  new       Create the bucket, database and Access application, then deploy (the default)
-  finish    Set up Access and the Worker variables for a Worker that's already deployed
-  connect   Point bb at a deployment someone else runs, with a service token they gave you
-
-Options
-  --mode <new|finish|connect>
-  --account-id <id>     Cloudflare account, when Wrangler can use several
-  --worker <name>       Worker name (new, finish)
-  --bucket <name>       R2 bucket name (new)
-  --database <name>     D1 database name (new)
-  --image-host <host>   Hostname for image links; blank or "workers.dev" for workers.dev (new), or the image URL (finish, connect)
-  --app-host <host>     Hostname for the web app, blank for workers.dev${APP_PATH}, or "none" (new); the app URL (finish, connect)
-  --email <address>     Email address the Access application allows (new, finish)
-  --client-id <id>      Service token client ID (connect)
-  -y, --yes             Accept the default for anything not given, without prompting
-
-Settings go to ${ENV_FILE_VARIABLE}, relative to the repo root, or .env.
-Setup asks before using a Worker, bucket, database, custom domain or env file that belongs to another deployment, and refuses without a terminal.
-connect reads the client secret with echo off, or from stdin when stdin isn't a terminal.`;
-
-const { values: flags } = parseArgs({
-	options: {
-		mode: { type: 'string' },
-		'account-id': { type: 'string' },
-		worker: { type: 'string' },
-		bucket: { type: 'string' },
-		database: { type: 'string' },
-		'image-host': { type: 'string' },
-		'app-host': { type: 'string' },
-		email: { type: 'string' },
-		'client-id': { type: 'string' },
-		yes: { type: 'boolean', short: 'y' },
-		help: { type: 'boolean', short: 'h' },
-	},
-});
-type Flag = Exclude<keyof typeof flags, 'yes' | 'help'>;
-
-if (flags.help) {
-	console.log(HELP);
-	process.exit(0);
-}
-
-const tty = Boolean(process.stdin.isTTY);
-const interactive = tty && !flags.yes;
-
 const saved: Record<string, string | undefined> = readEnvFile(ENV_FILE);
 const get = (name: string) => saved[`BUCKET_BRIGADE_${name}`] || undefined;
 const set = (name: string, value: string) => (saved[`BUCKET_BRIGADE_${name}`] = value);
@@ -73,11 +19,6 @@ function save() {
 		.map(([name, value]) => `${name}=${value}`);
 	writeFileSync(ENV_FILE, `${lines.join('\n')}\n`, { mode: 0o600 });
 	chmodSync(ENV_FILE, 0o600);
-}
-
-function fail(message: string): never {
-	console.error(`\n${message}`);
-	process.exit(1);
 }
 
 // Children get the chosen env file, not whatever `bun run` auto-loaded from ./.env.
@@ -105,78 +46,18 @@ function run(command: string[], options: { interactive?: boolean; allowFailure?:
 
 const wrangler = (...args: string[]) => ['bunx', 'wrangler', ...args];
 const cf = (...args: string[]) => ['bunx', 'cf', ...args];
-
-function ask(question: string, options: { flag?: Flag; fallback?: string; required?: boolean } = {}) {
-	const { flag, fallback, required } = options;
-	const given = flag ? flags[flag] : undefined;
-	let answer: string;
-	if (typeof given === 'string') answer = given.trim();
-	else if (interactive) answer = prompt(fallback ? `${question} [${fallback}]` : question)?.trim() || fallback || '';
-	else answer = fallback ?? '';
-	if (!answer && required) {
-		fail(`${question}: ${flag ? `pass --${flag}` : 'an answer is required'}${tty ? '' : ", since stdin isn't a terminal"}.`);
-	}
-	return answer;
-}
-
-function confirm(question: string, fallback: boolean) {
-	if (!interactive) return fallback;
-	const answer = prompt(`${question} [${fallback ? 'Y/n' : 'y/N'}]`)?.trim().toLowerCase();
-	return answer ? answer.startsWith('y') : fallback;
-}
-
-let pipedInput: string | undefined;
-
-// Echo off in a terminal; otherwise the first line of stdin, so a secret can be piped in.
-export async function readSecret(question: string, fallback?: string): Promise<string> {
-	if (!tty) {
-		pipedInput ??= await Bun.stdin.text();
-		return pipedInput.split(/\r?\n/)[0].trim() || fallback || '';
-	}
-	process.stdout.write(`${question}${fallback ? ' [keep saved]' : ''} `);
-	const stdin = process.stdin;
-	const value = await new Promise<string>((resolve) => {
-		let text = '';
-		const finish = (result: string) => {
-			stdin.off('data', onData);
-			stdin.setRawMode(false);
-			stdin.pause();
-			process.stdout.write('\n');
-			resolve(result);
-		};
-		const onData = (chunk: Buffer) => {
-			for (const char of chunk.toString('utf8')) {
-				if (char === '\r' || char === '\n') return finish(text);
-				if (char === '\u0003') {
-					finish('');
-					process.exit(130);
-				}
-				if (char === '\u007f' || char === '\b') text = text.slice(0, -1);
-				else if (char >= ' ') text += char;
-			}
-		};
-		stdin.setRawMode(true);
-		stdin.resume();
-		stdin.on('data', onData);
-	});
-	return value.trim() || fallback || '';
-}
-
 const isWorkersDev = (url: string) => new URL(url).host.endsWith('.workers.dev');
-const withScheme = (input: string) => (/^https?:\/\//.test(input) ? input : `https://${input}`);
-const toOrigin = (input: string) => (input ? new URL(withScheme(input)).origin : '');
-const toAppUrl = (input: string) => {
-	const url = new URL(withScheme(input));
-	return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
-};
 const hostOf = (url?: string) => (url && !isWorkersDev(url) ? new URL(url).host : undefined);
 // `cf` writes `result_info:` to stderr, so stdout is JSON; the slice is a fallback.
 const parseJson = <T>(text: string): T => JSON.parse(text.slice(text.search(/[[{]/)));
 
 function signIn() {
+	if (flags['account-id'] && get('ACCOUNT_ID') && flags['account-id'] !== get('ACCOUNT_ID')) {
+		fail(`Choose a different ${ENV_FILE_VARIABLE} when setting up another Cloudflare account.`);
+	}
 	let whoami = run(wrangler('whoami', '--json'), { allowFailure: true });
 	if (!whoami.ok) {
-		if (!tty) fail('Wrangler isn\'t signed in. Run `bunx wrangler login` or set CLOUDFLARE_API_TOKEN, then run setup again.');
+		if (!interactive) fail('Wrangler isn\'t signed in. Run `bunx wrangler login` or set CLOUDFLARE_API_TOKEN, then run setup again.');
 		run(wrangler('login'), { interactive: true });
 		whoami = run(wrangler('whoami', '--json'));
 	}
@@ -216,12 +97,13 @@ async function customDomainOwner(host: string) {
 
 function readTeamDomain() {
 	const organization = run(cf('zero-trust', 'organization', 'get'), { allowFailure: true });
-	if (!organization.ok) {
+	const domain = organization.ok ? parseJson<{ auth_domain?: string }>(organization.stdout).auth_domain : undefined;
+	if (!domain) {
 		fail(
 			'`cf` could not read your Zero Trust organization. Sign in with `bunx cf auth login`, and turn on Zero Trust in the Cloudflare dashboard if you never have (the free plan is enough). Then run `bun run setup` again.',
 		);
 	}
-	return parseJson<{ auth_domain: string }>(organization.stdout).auth_domain;
+	return domain;
 }
 
 function askEmail() {
@@ -233,12 +115,9 @@ function askEmail() {
 }
 
 function printPlan(rows: [string, string][], { account = true } = {}) {
-	console.log('\nSetup will use:');
 	const context: [string, string][] = account ? [['Account', get('ACCOUNT_ID') ?? "Wrangler's default"]] : [];
-	for (const [label, value] of [...rows, ...context, ['Env file', ENV_FILE_NAME]]) {
-		console.log(`  ${`${label}:`.padEnd(10)} ${value}`);
-	}
-	if (!confirm('\nContinue?', true)) process.exit(1);
+	renderPlan([...rows, ...context, ['Settings file', ENV_FILE_NAME]]);
+	if (!confirm('Continue?', true)) fail('Setup cancelled.');
 }
 
 type Token = { id: string; name: string; client_id: string; client_secret?: string };
@@ -353,10 +232,10 @@ function addTokenPolicy(applicationId: string, domain: string, tokenId: string, 
 	return updated;
 }
 
-async function setUpAccess(appUrl: string, email: string) {
+async function setUpAccess(appUrl: string, email: string, teamDomain: string) {
 	const { host, pathname } = new URL(appUrl);
 	const domain = `${host}${pathname.replace(/\/$/, '')}`;
-	set('ACCESS_TEAM_DOMAIN', readTeamDomain());
+	set('ACCESS_TEAM_DOMAIN', teamDomain);
 	const tokenId = await ensureServiceToken();
 	const tokenPolicy: Policy = { name: 'bb CLI', decision: 'non_identity', include: [{ service_token: { token_id: tokenId } }] };
 
@@ -403,7 +282,6 @@ async function verify(appUrl: string, clientId: string, clientSecret: string) {
 }
 
 async function setUpNew() {
-	// A file with deployment values but no Worker name deploys to the name in wrangler.jsonc.
 	const deployed = ['BUCKET', 'DATABASE', 'DATABASE_ID', 'URL', 'APP_URL'].some((name) => get(name));
 	const previousWorker = get('WORKER') ?? (deployed ? experimental_readRawConfig({ config: join(ROOT, 'wrangler.jsonc') }).rawConfig.name : undefined);
 	signIn();
@@ -411,15 +289,16 @@ async function setUpNew() {
 	const bucket = ask('R2 bucket name', { flag: 'bucket', fallback: (worker === previousWorker && get('BUCKET')) || worker, required: true });
 	const database = ask('D1 database name', { flag: 'database', fallback: (worker === previousWorker && get('DATABASE')) || worker, required: true });
 	const imageAnswer = ask('Hostname for image links, on a zone in this account (blank for workers.dev)', { flag: 'image-host', fallback: hostOf(get('URL')) });
-	const imageOrigin = imageAnswer.toLowerCase() === 'workers.dev' ? '' : toOrigin(imageAnswer);
+	const imageOrigin = !imageAnswer || imageAnswer.toLowerCase() === 'workers.dev' ? '' : httpsUrl(imageAnswer, 'image-host', true);
 	const appAnswer = ask(`Hostname for the web app, on a zone in this account (blank for workers.dev${APP_PATH}, "none" to skip the app)`, {
 		flag: 'app-host',
 		fallback: hostOf(get('APP_URL')),
 	});
 	const wantsApp = appAnswer.toLowerCase() !== 'none';
-	const appOrigin = wantsApp && appAnswer.toLowerCase() !== 'workers.dev' ? toOrigin(appAnswer) : '';
+	const appOrigin = wantsApp && appAnswer && appAnswer.toLowerCase() !== 'workers.dev' ? httpsUrl(appAnswer, 'app-host', true) : '';
+	if (imageOrigin && imageOrigin === appOrigin) fail('Choose separate custom hostnames for the public files and the dashboard.');
 	const email = wantsApp ? askEmail() : '';
-	if (wantsApp) readTeamDomain();
+	const teamDomain = wantsApp ? readTeamDomain() : undefined;
 
 	const newWorker = worker !== previousWorker;
 	if (newWorker && workerExists(worker)) {
@@ -479,52 +358,47 @@ async function setUpNew() {
 	set('DATABASE_ID', parseJson<{ uuid: string }>(info.stdout).uuid);
 	save();
 
-	console.log('\nBuilding and deploying');
-	run(['bun', 'run', 'build'], { interactive: true });
-	run(['bun', 'run', 'migrate'], { interactive: true });
-	const deploy = run(wrangler('deploy'));
+	heading('Build and deploy');
+	run(['bun', 'run', 'build'], { interactive });
+	run(['bun', 'run', 'migrate'], { interactive });
+	const deploy = run(wrangler('deploy', '--name', worker));
 	console.log(deploy.output.trim());
 
 	const deployedUrl = deploy.output.match(/https:\/\/[\w.-]+\.workers\.dev/)?.[0];
-	if ((!imageOrigin || (wantsApp && !appOrigin)) && !deployedUrl) throw new Error('Could not find the workers.dev URL in the deploy output');
+	if ((!imageOrigin || (wantsApp && !appOrigin)) && !deployedUrl) fail('Wrangler did not report a workers.dev URL. Check Domains & Routes on the Worker, then rerun setup.');
 	if (!imageOrigin) set('URL', deployedUrl!);
 	if (wantsApp && !appOrigin) set('APP_URL', `${deployedUrl}${APP_PATH}`);
 	save();
-	if (wantsApp) await setUpAccess(get('APP_URL')!, email);
+	if (teamDomain) await setUpAccess(get('APP_URL')!, email, teamDomain);
 
-	// The first deploy has neither the workers.dev URL nor the Access values, so deploy again with them.
 	if (wantsApp || !imageOrigin) {
-		console.log('\nRedeploying with the final settings');
+		heading('Publish the final settings');
 		run(['bun', 'run', 'build']);
-		run(wrangler('deploy'));
+		run(wrangler('deploy', '--name', worker));
 	}
 
-	console.log(`\nImages: ${get('URL')}`);
-	if (wantsApp) {
-		console.log(`Web app: ${get('APP_URL')}`);
-		if (!(await verify(get('APP_URL')!, get('ACCESS_CLIENT_ID')!, get('ACCESS_CLIENT_SECRET')!))) {
-			console.log('A new Access application can take a minute to apply. Try `bb list` shortly.');
-		}
-	}
-	console.log(`\nSettings are saved in ${ENV_FILE_NAME}. Run \`bun link\` to put the \`bb\` CLI on your PATH.`);
+	await showResult(get('URL')!, get('APP_URL'));
 }
 
 async function setUpFinish() {
-	signIn();
 	const worker = ask('Name of the deployed Worker', { flag: 'worker', fallback: get('WORKER') ?? 'bucket-brigade', required: true });
-	const imageUrl = toOrigin(
+	if (get('WORKER') && worker !== get('WORKER')) fail(`Choose a different ${ENV_FILE_VARIABLE} for another Worker.`);
+	signIn();
+	const imageUrl = httpsUrl(
 		ask('URL for image links, such as https://<worker>.<subdomain>.workers.dev', { flag: 'image-host', fallback: get('URL'), required: true }),
+		'image-host', true,
 	);
 	const appAnswer = ask(`URL of the web app, such as https://<worker>.<subdomain>.workers.dev${APP_PATH} ("none" to skip the app)`, {
 		flag: 'app-host',
-		fallback: get('APP_URL'),
+		fallback: get('APP_URL') ?? (isWorkersDev(imageUrl) ? `${imageUrl}${APP_PATH}` : undefined),
 		required: true,
 	});
 	const wantsApp = appAnswer.toLowerCase() !== 'none';
-	const appUrl = wantsApp ? toAppUrl(appAnswer) : '';
+	const appUrl = wantsApp ? httpsUrl(appAnswer, 'app-host') : '';
+	if (appUrl === imageUrl) fail('Use a dashboard path like /dashboard or a separate hostname so Access leaves file links public.');
 	if (!workerExists(worker)) fail(`No Worker named ${worker} is deployed in this account. Use --mode new to deploy one.`);
 	const email = wantsApp ? askEmail() : '';
-	if (wantsApp) readTeamDomain();
+	const teamDomain = wantsApp ? readTeamDomain() : undefined;
 
 	printPlan([
 		['Worker', worker],
@@ -541,7 +415,7 @@ async function setUpFinish() {
 	set('URL', imageUrl);
 	if (appUrl) set('APP_URL', appUrl);
 	save();
-	if (wantsApp) await setUpAccess(appUrl, email);
+	if (teamDomain) await setUpAccess(appUrl, email, teamDomain);
 
 	// Secrets, unlike plain variables, survive any later deploy, with or without keep_vars.
 	const variables: Record<string, string> = { PUBLIC_URL: imageUrl };
@@ -560,25 +434,27 @@ async function setUpFinish() {
 		rmSync(directory, { recursive: true, force: true });
 	}
 
-	console.log(`\nImages: ${imageUrl}`);
-	if (wantsApp) {
-		console.log(`Web app: ${appUrl}`);
-		const connected = await verify(appUrl, get('ACCESS_CLIENT_ID')!, get('ACCESS_CLIENT_SECRET')!);
-		const basePath = new URL(appUrl).pathname;
-		if (!connected && basePath !== '/') {
-			console.log(
-				`\nA redeploy is needed. The app lives under ${basePath}, and the build bakes that path in, so ${worker} has to be built again with it. Setup didn't redeploy, because the bucket and database names belong to the existing deployment. Add BUCKET_BRIGADE_APP_URL=${appUrl} under the Worker's Settings › Build › Build variables and secrets, then retry its latest build.`,
-			);
-		} else if (!connected) {
-			console.log('A new Access application can take a minute to apply. Try `bb list` shortly.');
+	await showResult(imageUrl, appUrl, true);
+}
+
+async function showResult(imageUrl: string, appUrl?: string, existingBuild = false) {
+	showUrls(imageUrl, appUrl, ENV_FILE_NAME);
+	if (!appUrl) return;
+	const listCommand = `bun run bb -- list${process.env[ENV_FILE_VARIABLE] ? ` (with the same ${ENV_FILE_VARIABLE})` : ''}`;
+	if (!(await verify(appUrl, get('ACCESS_CLIENT_ID')!, get('ACCESS_CLIENT_SECRET')!))) {
+		if (existingBuild && new URL(appUrl).pathname !== '/') {
+			console.log(`For a dashboard under a path, set BUCKET_BRIGADE_APP_URL=${appUrl} in Settings › Build › Build variables and secrets, then retry the latest build.`);
 		}
+		fail(`Dashboard verification is pending. After Access is active, recheck with ${listCommand}.`);
 	}
-	console.log(`\nSettings are saved in ${ENV_FILE_NAME}. Run \`bun link\` to put the \`bb\` CLI on your PATH.`);
+	next(`List files with ${listCommand}.`);
 }
 
 async function setUpConnect() {
-	const imageUrl = toOrigin(ask('URL for image links', { flag: 'image-host', fallback: get('URL'), required: true }));
-	const appUrl = toAppUrl(ask('URL of the web app', { flag: 'app-host', fallback: get('APP_URL'), required: true }));
+	const imageUrl = httpsUrl(ask('URL for image links', { flag: 'image-host', fallback: get('URL'), required: true }), 'image-host', true);
+	const appUrl = httpsUrl(ask('URL of the web app', { flag: 'app-host', fallback: get('APP_URL'), required: true }), 'app-host');
+	const savedAppUrl = get('APP_URL')?.replace(/\/+$/, '');
+	if ((savedAppUrl || get('ACCESS_CLIENT_ID')) && appUrl !== savedAppUrl) fail(`Choose a different ${ENV_FILE_VARIABLE} for another dashboard URL.`);
 	const clientId = ask('Service token client ID', { flag: 'client-id', fallback: get('ACCESS_CLIENT_ID'), required: true });
 	printPlan(
 		[
@@ -588,7 +464,8 @@ async function setUpConnect() {
 		],
 		{ account: false },
 	);
-	const clientSecret = await readSecret('Service token client secret', get('ACCESS_CLIENT_SECRET'));
+	const savedSecret = appUrl === savedAppUrl && clientId === get('ACCESS_CLIENT_ID') ? get('ACCESS_CLIENT_SECRET') : undefined;
+	const clientSecret = await readSecret('Service token client secret', savedSecret);
 	if (!clientSecret) fail(tty ? 'The client secret is required.' : 'Pipe the client secret into setup on stdin.');
 
 	unset('ACCESS_TOKEN_ID');
@@ -602,7 +479,6 @@ async function setUpConnect() {
 	if (!(await verify(appUrl, clientId, clientSecret))) process.exit(1);
 }
 
-// A file another mode wrote holds a different deployment's settings, which this run would overwrite.
 function guardEnvFile(mode: Mode) {
 	const savedMode = get('MODE');
 	const newStyle = mode !== 'new' && (get('DATABASE_ID') || (mode === 'connect' && get('ACCESS_TOKEN_ID')));
@@ -613,19 +489,12 @@ function guardEnvFile(mode: Mode) {
 	if (!confirm(`${warning}\nOverwrite them?`, false)) process.exit(1);
 }
 
-export async function main() {
-	console.log('Bucket Brigade setup. Press Enter to accept the value in brackets.\n');
-	const mode = ask(`Mode: new (deploy your own), finish (set up a Worker that's already deployed), or connect (use someone else's)`, {
-		flag: 'mode',
-		fallback: interactive || flags.yes ? (get('MODE') ?? 'new') : undefined,
-		required: true,
-	}).toLowerCase() as Mode;
-	if (!MODES.includes(mode)) fail(`Unknown mode "${mode}". Use new, finish or connect.`);
+try {
+	const mode = chooseMode(get('MODE'));
 	guardEnvFile(mode);
-
 	if (mode === 'new') await setUpNew();
 	else if (mode === 'finish') await setUpFinish();
 	else await setUpConnect();
+} catch (error) {
+	fail((error as Error).message);
 }
-
-if (import.meta.main) await main();
