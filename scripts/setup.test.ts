@@ -54,6 +54,12 @@ test.each([
 		message: 'for another dashboard URL',
 	},
 	{
+		description: 'a dashboard when a saved client ID has no associated URL',
+		settings: 'BUCKET_BRIGADE_MODE=connect\nBUCKET_BRIGADE_ACCESS_CLIENT_ID=old-client\n',
+		flags: ['--mode', 'connect', '--image-host', 'files.example.com', '--app-host', 'new.example.com/dashboard'],
+		message: 'for another dashboard URL',
+	},
+	{
 		description: 'a different Worker in finish mode',
 		settings: 'BUCKET_BRIGADE_MODE=finish\nBUCKET_BRIGADE_WORKER=original-worker\n',
 		flags: ['--mode', 'finish', '--worker', 'another-worker', '--yes'],

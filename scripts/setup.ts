@@ -454,7 +454,7 @@ async function setUpConnect() {
 	const imageUrl = httpsUrl(ask('URL for image links', { flag: 'image-host', fallback: get('URL'), required: true }), 'image-host', true);
 	const appUrl = httpsUrl(ask('URL of the web app', { flag: 'app-host', fallback: get('APP_URL'), required: true }), 'app-host');
 	const savedAppUrl = get('APP_URL')?.replace(/\/+$/, '');
-	if (savedAppUrl && appUrl !== savedAppUrl) fail(`Choose a different ${ENV_FILE_VARIABLE} for another dashboard URL.`);
+	if ((savedAppUrl || get('ACCESS_CLIENT_ID')) && appUrl !== savedAppUrl) fail(`Choose a different ${ENV_FILE_VARIABLE} for another dashboard URL.`);
 	const clientId = ask('Service token client ID', { flag: 'client-id', fallback: get('ACCESS_CLIENT_ID'), required: true });
 	printPlan(
 		[
@@ -464,7 +464,8 @@ async function setUpConnect() {
 		],
 		{ account: false },
 	);
-	const clientSecret = await readSecret('Service token client secret', clientId === get('ACCESS_CLIENT_ID') ? get('ACCESS_CLIENT_SECRET') : undefined);
+	const savedSecret = appUrl === savedAppUrl && clientId === get('ACCESS_CLIENT_ID') ? get('ACCESS_CLIENT_SECRET') : undefined;
+	const clientSecret = await readSecret('Service token client secret', savedSecret);
 	if (!clientSecret) fail(tty ? 'The client secret is required.' : 'Pipe the client secret into setup on stdin.');
 
 	unset('ACCESS_TOKEN_ID');
