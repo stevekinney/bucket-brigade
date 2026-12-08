@@ -6,12 +6,12 @@ import { assertDeployable, resolveWranglerConfig } from './wrangler-config.ts';
 const root = join(import.meta.dirname, '..');
 let config: string;
 try {
-	// Stops `bun run deploy` too, since it migrates before deploying.
+	// Stops `npm run deploy` too, since it migrates before deploying.
 	assertDeployable(root);
 	config = resolveWranglerConfig(root) ?? join(root, 'wrangler.jsonc');
 } catch (error) {
 	console.error((error as Error).message);
 	process.exit(1);
 }
-const result = spawnSync('wrangler', ['d1', 'migrations', 'apply', 'DB', '--remote', '--config', config], { stdio: 'inherit', cwd: root });
+const result = spawnSync(process.execPath, [join(root, 'node_modules/wrangler/bin/wrangler.js'), 'd1', 'migrations', 'apply', 'DB', '--remote', '--config', config], { stdio: 'inherit', cwd: root });
 process.exit(result.status ?? 1);

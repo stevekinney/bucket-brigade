@@ -23,7 +23,7 @@ export function withoutSettings(environment: NodeJS.ProcessEnv): Record<string, 
 
 /**
  * The environment with a deployment's settings applied. Without BUCKET_BRIGADE_ENV_FILE, the environment wins over `.env`.
- * With it, BUCKET_BRIGADE_* values come only from that file, because `bun run` auto-loads `./.env` into the environment.
+ * With it, BUCKET_BRIGADE_* values come only from the named file, even if already exported.
  */
 export function resolveSettings(root: string, environment: NodeJS.ProcessEnv = process.env): Record<string, string | undefined> {
 	const file = readEnvFile(envFilePath(root, environment));

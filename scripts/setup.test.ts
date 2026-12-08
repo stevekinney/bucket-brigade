@@ -1,4 +1,6 @@
-import { expect, test } from 'bun:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { test } from 'node:test';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,18 +11,19 @@ test('the setup wizard rejects an insecure app URL before asking for credentials
 	const directory = mkdtempSync(join(tmpdir(), 'bucket-brigade-test-'));
 	try {
 		const settingsFile = join(directory, 'settings');
-		const result = Bun.spawnSync([
-			process.execPath, setupScript, '--mode', 'connect',
+		const result = spawnSync(process.execPath, [
+			setupScript, '--mode', 'connect',
 			'--image-host', 'files.example.com', '--app-host', 'http://dashboard.example.com',
 		], {
 			env: { ...process.env, BUCKET_BRIGADE_ENV_FILE: settingsFile },
-			stdin: 'ignore',
+			stdio: ['ignore', 'pipe', 'pipe'],
+			encoding: 'utf8',
 		});
 
-		expect(result.exitCode).toBe(1);
-		expect(result.stderr.toString()).toContain('Pass --app-host with an HTTPS URL');
-		expect(result.stderr.toString()).not.toContain('\x1b');
-		expect(existsSync(settingsFile)).toBe(false);
+		assert.equal(result.status, 1);
+		assert.match(result.stderr, /Pass --app-host with an HTTPS URL/);
+		assert.doesNotMatch(result.stderr, /\x1b/);
+		assert.equal(existsSync(settingsFile), false);
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}
@@ -33,20 +36,21 @@ test('setup keeps one settings file tied to its Cloudflare account', () => {
 		const settings = 'BUCKET_BRIGADE_MODE=new\nBUCKET_BRIGADE_ACCOUNT_ID=original-account\n';
 		writeFileSync(settingsFile, settings);
 
-		const result = Bun.spawnSync([process.execPath, setupScript, '--mode', 'new', '--account-id', 'another-account'], {
+		const result = spawnSync(process.execPath, [setupScript, '--mode', 'new', '--account-id', 'another-account'], {
 			env: { ...process.env, BUCKET_BRIGADE_ENV_FILE: settingsFile },
-			stdin: 'ignore',
+			stdio: ['ignore', 'pipe', 'pipe'],
+			encoding: 'utf8',
 		});
 
-		expect(result.exitCode).toBe(1);
-		expect(result.stderr.toString()).toContain('Choose a different BUCKET_BRIGADE_ENV_FILE');
-		expect(readFileSync(settingsFile, 'utf8')).toBe(settings);
+		assert.equal(result.status, 1);
+		assert.match(result.stderr, /Choose a different BUCKET_BRIGADE_ENV_FILE/);
+		assert.equal(readFileSync(settingsFile, 'utf8'), settings);
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}
 });
 
-test.each([
+for (const { description, settings, flags, message } of [
 	{
 		description: 'a different dashboard in connect mode',
 		settings: 'BUCKET_BRIGADE_MODE=connect\nBUCKET_BRIGADE_APP_URL=https://old.example.com/dashboard\n',
@@ -65,19 +69,58 @@ test.each([
 		flags: ['--mode', 'finish', '--worker', 'another-worker', '--yes'],
 		message: 'for another Worker',
 	},
-])('setup requires a separate settings file for $description', ({ settings, flags, message }) => {
+]) {
+	test(`setup requires a separate settings file for ${description}`, () => {
+		const directory = mkdtempSync(join(tmpdir(), 'bucket-brigade-test-'));
+		try {
+			const settingsFile = join(directory, 'settings');
+			writeFileSync(settingsFile, settings);
+			const result = spawnSync(process.execPath, [setupScript, ...flags], {
+				env: { ...process.env, BUCKET_BRIGADE_ENV_FILE: settingsFile },
+				stdio: ['ignore', 'pipe', 'pipe'],
+				encoding: 'utf8',
+			});
+
+			assert.equal(result.status, 1);
+			assert.ok(result.stderr.includes(`Choose a different BUCKET_BRIGADE_ENV_FILE ${message}`));
+			assert.equal(readFileSync(settingsFile, 'utf8'), settings);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	});
+}
+
+test('connect reads the first line of piped input without printing it', () => {
 	const directory = mkdtempSync(join(tmpdir(), 'bucket-brigade-test-'));
 	try {
 		const settingsFile = join(directory, 'settings');
-		writeFileSync(settingsFile, settings);
-		const result = Bun.spawnSync([process.execPath, setupScript, ...flags], {
+		const appUrl = 'https://dashboard.example.test';
+		const clientId = 'test-client';
+		const credential = 'test-piped-value';
+		const fetchStub = `
+			globalThis.fetch = async (url, options) => {
+				const headers = new Headers(options.headers);
+				if (url !== ${JSON.stringify(`${appUrl}/api/assets`)}
+					|| headers.get('CF-Access-Client-Id') !== ${JSON.stringify(clientId)}
+					|| headers.get('CF-Access-Client-Secret') !== ${JSON.stringify(credential)}) {
+					throw new Error('Unexpected verification request');
+				}
+				return Response.json([]);
+			};
+		`;
+		const result = spawnSync(process.execPath, [
+			'--import', `data:text/javascript,${encodeURIComponent(fetchStub)}`,
+			setupScript, '--mode', 'connect', '--image-host', 'files.example.test', '--app-host', appUrl, '--client-id', clientId,
+		], {
 			env: { ...process.env, BUCKET_BRIGADE_ENV_FILE: settingsFile },
-			stdin: 'ignore',
+			encoding: 'utf8',
+			input: `${credential}\r\nignored second line\n`,
 		});
 
-		expect(result.exitCode).toBe(1);
-		expect(result.stderr.toString()).toContain(`Choose a different BUCKET_BRIGADE_ENV_FILE ${message}`);
-		expect(readFileSync(settingsFile, 'utf8')).toBe(settings);
+		assert.equal(result.status, 0, result.stderr);
+		assert.match(result.stdout, /bb is connected/);
+		assert.equal(result.stdout.includes(credential), false);
+		assert.equal(result.stderr.includes(credential), false);
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}

@@ -3,6 +3,10 @@
 	"private": true,
 	"license": "MIT",
 	"type": "module",
+	"engines": {
+		"node": "^24.12.0"
+	},
+	"packageManager": "npm@11.19.1",
 	"bin": {
 		"bb": "cli/bb.ts"
 	},
@@ -14,13 +18,14 @@
 		"dev": "vite dev",
 		"build": "vite build",
 		"preview": "vite preview",
-		"deploy": "[ \"x$WORKERS_CI\" != x ] || bun run build && bun run migrate && wrangler deploy",
-		"migrate": "bun scripts/migrate.ts",
-		"setup": "bun scripts/setup.ts",
+		"deploy": "[ \"x$WORKERS_CI\" != x ] || npm run build && npm run migrate && wrangler deploy",
+		"migrate": "node scripts/migrate.ts",
+		"setup": "node scripts/setup.ts",
 		"prepare": "svelte-kit sync || echo ''",
 		"types": "wrangler types",
 		"check": "wrangler types && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json && tsc -p cli",
-		"bb": "bun cli/bb.ts"
+		"test": "node --test",
+		"bb": "node cli/bb.ts"
 	},
 	"cloudflare": {
 		"bindings": {
@@ -42,7 +47,6 @@
 		"@sveltejs/adapter-cloudflare": "^9.0.1",
 		"@sveltejs/kit": "^3.2.0",
 		"@sveltejs/vite-plugin-svelte": "^7.3.1",
-		"@types/bun": "^1.4.4",
 		"@types/node": "^24.0.0",
 		"cf": "^1.0.0-beta.28",
 		"svelte": "^5.57.3",

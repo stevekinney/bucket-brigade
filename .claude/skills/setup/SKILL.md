@@ -1,11 +1,11 @@
 ---
 name: setup
-description: Set up a Bucket Brigade deployment with `bun run setup`—deploy a new one (`new`), finish one that's already deployed such as a Deploy-button copy (`finish`), or point `bb` at someone else's (`connect`)—then verify it. Use when someone asks to set up, install, stand up, or configure Bucket Brigade, connect `bb` to a deployment, or pick between a custom domain and `workers.dev`. Not for redeploying an existing deployment (that's the `deploy` skill) or day-two changes like adding a user or moving domains (that's the `operate` skill).
+description: Set up a Bucket Brigade deployment with `npm run setup`—deploy a new one (`new`), finish one that's already deployed such as a Deploy-button copy (`finish`), or point `bb` at someone else's (`connect`)—then verify it. Use when someone asks to set up, install, stand up, or configure Bucket Brigade, connect `bb` to a deployment, or pick between a custom domain and `workers.dev`. Not for redeploying an existing deployment (that's the `deploy` skill) or day-two changes like adding a user or moving domains (that's the `operate` skill).
 ---
 
 # Setting up Bucket Brigade
 
-Bucket Brigade is one Cloudflare Worker that serves files from R2 at `/<key>`, counts views in D1, and serves a web app behind Cloudflare Access at `APP_URL`. The `bb` CLI talks only to the app's `/api` routes with an Access service token. `bun run setup` (`scripts/setup.ts`) creates and wires all of it.
+Bucket Brigade is one Cloudflare Worker that serves files from R2 at `/<key>`, counts views in D1, and serves a web app behind Cloudflare Access at `APP_URL`. The `bb` CLI talks only to the app's `/api` routes with an Access service token. `npm run setup` (`scripts/setup.ts`) creates and wires all of it.
 
 ## Secrets and logins stay with the person
 
@@ -13,9 +13,9 @@ You never ask for, receive, read, or handle a secret: no service-token client se
 
 Hand these to the person to run in their own terminal, or in Claude Code with the `!` prefix, because they open a browser or prompt for a secret:
 
-- `bunx wrangler login`
-- `bunx cf auth login`
-- `bun run setup` in any mode that might prompt, and always `--mode connect`, which reads the client secret
+- `npx --no-install wrangler login`
+- `npx --no-install cf auth login`
+- `npm run setup` in any mode that might prompt, and always `--mode connect`, which reads the client secret
 
 Never run setup yourself, in any mode: `new` and `finish` create a service token and write its secret, and `connect` reads one. Your job is to work out the exact command, with every flag spelled out, and hand it over.
 
@@ -23,16 +23,16 @@ Never run setup yourself, in any mode: `new` and `finish` create a service token
 
 The repo-root `.env` is whatever deployment this checkout already belongs to, and every default name (`bucket-brigade` for the Worker, bucket and database) is the one in `wrangler.jsonc`. Before running anything:
 
-- Ask which env file is in play. For a second deployment from the same checkout, set `BUCKET_BRIGADE_ENV_FILE` (relative to the repo root) so the run reads and writes only that file. When it's set, `BUCKET_BRIGADE_*` values come only from that file, never from the `.env` that `bun run` loads on its own.
+- Ask which env file is in play. For a second deployment from the same checkout, set `BUCKET_BRIGADE_ENV_FILE` (relative to the repo root) so the run reads and writes only that file. When it's set, `BUCKET_BRIGADE_*` values come only from that file, even if the same names are exported in your shell.
 - Spell out `--worker`, `--bucket` and `--database` in every mode. `finish` also falls back to `bucket-brigade` for the Worker.
-- A setup run in a shared checkout rewrites `wrangler.local.json` and the build output. Tell the person to rebuild (`bun run deploy` does) before deploying the other deployment from that checkout.
+- A setup run in a shared checkout rewrites `wrangler.local.json` and the build output. Tell the person to rebuild (`npm run deploy` does) before deploying the other deployment from that checkout.
 
 ## Prerequisites
 
 - A Cloudflare account with [Images](https://developers.cloudflare.com/images/) turned on, which resizing needs.
 - [Zero Trust](https://developers.cloudflare.com/cloudflare-one/) turned on (the free plan is enough) unless the app is skipped with `--app-host none`. Setup reads the team domain from it and fails with instructions when it's off.
-- Bun installed and `bun install` run in the clone.
-- Wrangler signed in (`bunx wrangler login`) and `cf` signed in (`bunx cf auth login`). They're separate logins, and the person runs both.
+- Node.js 24.12 or later in the 24.x line and `npm ci` run in the clone.
+- Wrangler signed in (`npx --no-install wrangler login`) and `cf` signed in (`npx --no-install cf auth login`). They're separate logins, and the person runs both.
 - For `connect`: the image URL, the app URL and a service token's client ID and secret from whoever runs the deployment. The secret goes straight from them to the person, never through you.
 
 ## Custom domains or `workers.dev`
@@ -49,7 +49,7 @@ You can mix them, for example a custom image host with the app on `workers.dev/d
 - **`finish`:** a Worker that's already deployed, usually from the Deploy to Cloudflare button. It checks the Worker exists, sets up the Access application and service token, and sets `PUBLIC_URL`, `APP_URL`, `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` on the Worker as secrets. It never redeploys. If the app lives under a path the Worker wasn't built with, it prints how to fix that. The person adds `BUCKET_BRIGADE_APP_URL` under the Worker's Settings › Build › Build variables and secrets, then retries the latest build.
 - **`connect`:** `bb` on a deployment someone else runs. It saves the two URLs and the token, then checks them with an authenticated `GET <APP_URL>/api/assets`. It exits 1 if that fails. It touches nothing in Cloudflare.
 
-Setup records the mode as `BUCKET_BRIGADE_MODE`. The build, `bun run migrate` and so `bun run deploy` refuse to run from a `finish` or `connect` env file. When the env file holds another mode's settings, or a `new` deployment's database or token ID, setup asks before overwriting it and refuses without a terminal; point `BUCKET_BRIGADE_ENV_FILE` at a separate file instead.
+Setup records the mode as `BUCKET_BRIGADE_MODE`. The build, `npm run migrate` and so `npm run deploy` refuse to run from a `finish` or `connect` env file. When the env file holds another mode's settings, or a `new` deployment's database or token ID, setup asks before overwriting it and refuses without a terminal; point `BUCKET_BRIGADE_ENV_FILE` at a separate file instead.
 
 ## Flags
 
@@ -69,19 +69,19 @@ Without a terminal, setup never prompts. A missing required answer exits with a 
 A new deployment on `workers.dev`, with every name spelled out, run by the person after both logins:
 
 ```sh
-BUCKET_BRIGADE_ENV_FILE=.env.<name> bun run setup -- --mode new --yes --account-id <account-id> --worker <name> --bucket <name> --database <name> --image-host workers.dev --app-host workers.dev --email <address>
+BUCKET_BRIGADE_ENV_FILE=.env.<name> npm run setup -- --mode new --yes --account-id <account-id> --worker <name> --bucket <name> --database <name> --image-host workers.dev --app-host workers.dev --email <address>
 ```
 
 Finishing a Deploy-button Worker:
 
 ```sh
-bun run setup -- --mode finish --worker <name> --image-host https://<name>.<subdomain>.workers.dev --app-host https://<name>.<subdomain>.workers.dev/dashboard --email <address>
+npm run setup -- --mode finish --worker <name> --image-host https://<name>.<subdomain>.workers.dev --app-host https://<name>.<subdomain>.workers.dev/dashboard --email <address>
 ```
 
 Connecting `bb` to someone else's deployment, in the person's terminal so the secret prompt has echo off:
 
 ```sh
-bun run setup -- --mode connect --image-host <image-url> --app-host <app-url> --client-id <client-id>
+npm run setup -- --mode connect --image-host <image-url> --app-host <app-url> --client-id <client-id>
 ```
 
 ## What setup changes
@@ -96,6 +96,6 @@ bun run setup -- --mode connect --image-host <image-url> --app-host <app-url> --
 
 Setup ends by calling `/api/assets` with the token and printing `bb is connected` or the HTTP status it got. A new Access application can take a minute to apply. After that:
 
-- Run `bun run bb -- list` (or `bb list` after `bun link`). An empty list is fine; an error naming status 302, 401 or 403 is the Access troubleshooting row in the `operate` skill.
+- Run `npm run bb -- list` (or `bb list` after `npm link`). An empty list is fine; an error naming status 302, 401 or 403 is the Access troubleshooting row in the `operate` skill.
 - Run the post-deploy checks in the `deploy` skill: an original and `?w=640` on the image host, a 404 at `/` off the app URL, the Access login redirect on the app URL, and a `bb` upload, info and delete round trip.
 - Ask the person to open the app URL in a browser and sign in with the allowed email.

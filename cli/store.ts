@@ -15,7 +15,7 @@ export class CommandError extends Error {}
 function required(name: string) {
 	const value = process.env[name];
 	if (!value) {
-		throw new CommandError(`${name} is not set. Run \`bun run setup\` to write ${ENV_FILE}, or export it in your shell.`);
+		throw new CommandError(`${name} is not set. Run \`npm run setup\` to write ${ENV_FILE}, or export it in your shell.`);
 	}
 	return value;
 }
@@ -77,7 +77,7 @@ async function api<T>(path: string, init: RequestInit = {}, options: { allow404?
 	// Access answers a missing or rejected service token with a redirect to its login page.
 	if ([301, 302, 401, 403].includes(response.status)) {
 		throw new CommandError(
-			`The web app refused the request (${response.status}). Set BUCKET_BRIGADE_ACCESS_CLIENT_ID and BUCKET_BRIGADE_ACCESS_CLIENT_SECRET to a service token that the app's Access policy allows; \`bun run setup\` creates one, or saves one you were given.`,
+			`The web app refused the request (${response.status}). Set BUCKET_BRIGADE_ACCESS_CLIENT_ID and BUCKET_BRIGADE_ACCESS_CLIENT_SECRET to a service token that the app's Access policy allows; \`npm run setup\` creates one, or saves one you were given.`,
 		);
 	}
 	throw new CommandError(`${init.method ?? "GET"} ${path} failed (${response.status}): ${(await response.text()).slice(0, 500)}`);

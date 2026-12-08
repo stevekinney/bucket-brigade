@@ -1,4 +1,5 @@
-/// <reference types="bun" />
+import { createInterface } from 'node:readline/promises';
+import { text } from 'node:stream/consumers';
 import { parseArgs, styleText } from 'node:util';
 import { ENV_FILE_VARIABLE } from './env-file.ts';
 
@@ -6,7 +7,7 @@ export const APP_PATH = '/dashboard';
 const MODES = ['new', 'finish', 'connect'] as const;
 export type Mode = (typeof MODES)[number];
 
-const HELP = `bun run setup [-- options]
+const HELP = `npm run setup [-- options]
 
 Modes
   new       Create the bucket, database and Access application, then deploy (the default)
@@ -51,7 +52,7 @@ function parseFlags() {
 			},
 		}).values;
 	} catch (error) {
-		fail(`${(error as Error).message} Run bun run setup -- --help for available options.`);
+		fail(`${(error as Error).message} Run npm run setup -- --help for available options.`);
 	}
 }
 
@@ -66,12 +67,27 @@ if (flags.help) {
 export const tty = Boolean(process.stdin.isTTY);
 export const interactive = tty && !flags.yes;
 
-export function ask(question: string, options: { flag?: Flag; fallback?: string; required?: boolean } = {}) {
+async function prompt(question: string) {
+	const terminal = createInterface({ input: process.stdin, output: process.stdout });
+	const cancellation = new AbortController();
+	terminal.once('close', () => cancellation.abort());
+	terminal.once('SIGINT', () => {
+		terminal.close();
+		process.exit(130);
+	});
+	try {
+		return await terminal.question(`${question} `, { signal: cancellation.signal });
+	} finally {
+		terminal.close();
+	}
+}
+
+export async function ask(question: string, options: { flag?: Flag; fallback?: string; required?: boolean } = {}) {
 	const { flag, fallback, required } = options;
 	const given = flag ? flags[flag] : undefined;
 	let answer: string;
 	if (typeof given === 'string') answer = given.trim();
-	else if (interactive) answer = prompt(`${paint('cyan', question)}${fallback ? ` [${fallback}]` : ''}`)?.trim() || fallback || '';
+	else if (interactive) answer = (await prompt(`${paint('cyan', question)}${fallback ? ` [${fallback}]` : ''}`)).trim() || fallback || '';
 	else answer = fallback ?? '';
 	if (!answer && required) {
 		fail(`${question}: ${flag ? `pass --${flag}` : 'an answer is required'}${tty ? '' : ", since stdin isn't a terminal"}.`);
@@ -79,9 +95,9 @@ export function ask(question: string, options: { flag?: Flag; fallback?: string;
 	return answer;
 }
 
-export function confirm(question: string, fallback: boolean) {
+export async function confirm(question: string, fallback: boolean) {
 	if (!interactive) return fallback;
-	const answer = prompt(`${paint('yellow', question)} [${fallback ? 'Y/n' : 'y/N'}]`)?.trim().toLowerCase();
+	const answer = (await prompt(`${paint('yellow', question)} [${fallback ? 'Y/n' : 'y/N'}]`)).trim().toLowerCase();
 	return answer === '' ? fallback : answer === 'y' || answer === 'yes';
 }
 
@@ -99,15 +115,12 @@ export function httpsUrl(input: string, flag: Flag, originOnly = false) {
 	return originOnly ? url.origin : `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
 }
 
-let pipedInput: string | undefined;
-
 // Echo off in a terminal; otherwise the first line of stdin, so a secret can be piped in.
 export async function readSecret(question: string, fallback?: string): Promise<string> {
 	if (!tty) {
-		pipedInput ??= await Bun.stdin.text();
-		return pipedInput.split(/\r?\n/)[0].trim() || fallback || '';
+		const input = await text(process.stdin);
+		return input.split(/\r?\n/)[0].trim() || fallback || '';
 	}
-	process.stdout.write(`${paint('cyan', question)}${fallback ? ' [keep saved]' : ''} `);
 	const stdin = process.stdin;
 	const value = await new Promise<string>((resolve) => {
 		let text = '';
@@ -130,8 +143,9 @@ export async function readSecret(question: string, fallback?: string): Promise<s
 			}
 		};
 		stdin.setRawMode(true);
-		stdin.resume();
 		stdin.on('data', onData);
+		process.stdout.write(`${paint('cyan', question)}${fallback ? ' [keep saved]' : ''} `);
+		stdin.resume();
 	});
 	return value.trim() || fallback || '';
 }
@@ -157,7 +171,7 @@ export function fail(message: string): never {
 	process.exit(1);
 }
 
-export function chooseMode(previousMode?: string): Mode {
+export async function chooseMode(previousMode?: string): Promise<Mode> {
 	heading('Bucket Brigade setup');
 	if (interactive && !flags.mode) {
 		console.log('  new      Deploy to your Cloudflare account');
@@ -165,11 +179,11 @@ export function chooseMode(previousMode?: string): Mode {
 		console.log('  connect  Use the CLI with an existing deployment');
 		console.log('\nPress Enter to accept a default shown in brackets.\n');
 	}
-	const mode = ask('Setup mode', {
+	const mode = (await ask('Setup mode', {
 		flag: 'mode',
 		fallback: interactive || flags.yes ? (previousMode ?? 'new') : undefined,
 		required: true,
-	}).toLowerCase() as Mode;
+	})).toLowerCase() as Mode;
 	if (!MODES.includes(mode)) fail(`Unknown mode "${mode}". Use new, finish or connect.`);
 	return mode;
 }
