@@ -45,3 +45,34 @@ test('setup keeps one settings file tied to its Cloudflare account', () => {
 		rmSync(directory, { recursive: true, force: true });
 	}
 });
+
+test.each([
+	{
+		description: 'a different dashboard in connect mode',
+		settings: 'BUCKET_BRIGADE_MODE=connect\nBUCKET_BRIGADE_APP_URL=https://old.example.com/dashboard\n',
+		flags: ['--mode', 'connect', '--image-host', 'files.example.com', '--app-host', 'new.example.com/dashboard'],
+		message: 'for another dashboard URL',
+	},
+	{
+		description: 'a different Worker in finish mode',
+		settings: 'BUCKET_BRIGADE_MODE=finish\nBUCKET_BRIGADE_WORKER=original-worker\n',
+		flags: ['--mode', 'finish', '--worker', 'another-worker', '--yes'],
+		message: 'for another Worker',
+	},
+])('setup requires a separate settings file for $description', ({ settings, flags, message }) => {
+	const directory = mkdtempSync(join(tmpdir(), 'bucket-brigade-test-'));
+	try {
+		const settingsFile = join(directory, 'settings');
+		writeFileSync(settingsFile, settings);
+		const result = Bun.spawnSync([process.execPath, setupScript, ...flags], {
+			env: { ...process.env, BUCKET_BRIGADE_ENV_FILE: settingsFile },
+			stdin: 'ignore',
+		});
+
+		expect(result.exitCode).toBe(1);
+		expect(result.stderr.toString()).toContain(`Choose a different BUCKET_BRIGADE_ENV_FILE ${message}`);
+		expect(readFileSync(settingsFile, 'utf8')).toBe(settings);
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});

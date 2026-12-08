@@ -46,7 +46,9 @@ For a dashboard URL with a path, set `BUCKET_BRIGADE_APP_URL` to that full URL i
 
 ### Verify your deployment
 
-Open the dashboard URL printed by setup and sign in with the email you entered. Run `bun run bb -- list` from the clone. An empty list is expected on a new deployment. Upload a disposable screenshot, open its public link while signed out, and add `?w=640` to confirm resizing works. Delete the screenshot when you’re done. Use the same `BUCKET_BRIGADE_ENV_FILE` throughout if you picked a separate settings file.
+For a dashboard deployment, open the dashboard URL printed by setup and sign in with the email you entered. Run `bun run bb -- list` from the clone. An empty list is expected on a new deployment. Upload a disposable screenshot, open its public link while signed out, and add `?w=640` if you enabled Images. Delete the screenshot when you’re done. Use the same `BUCKET_BRIGADE_ENV_FILE` throughout if you picked a separate settings file.
+
+For a files-only deployment, upload a uniquely named test image to your bucket from the Cloudflare R2 dashboard. In a signed-out browser, open the public files URL printed by setup with `/<object-key>` appended. Once the image loads, delete the test object from R2.
 
 ### Setup prompt for a coding assistant
 
@@ -59,7 +61,7 @@ Check that I have Node.js 24, Bun, an R2 subscription, and a workers.dev subdoma
 
 Give me the exact commands for my selected mode and identify any dashboard steps I need to do. I will run the login and setup commands in my own terminal. Keep credentials in my terminal and Cloudflare account. Never ask me to share a token, a client secret, or an env file.
 
-For an existing Deploy to Cloudflare copy with a dashboard path, walk me through setting BUCKET_BRIGADE_APP_URL in Workers Builds and retrying the build. Help me verify dashboard sign-in, the CLI list, and that a disposable upload opens publicly and resizes. Report which checks passed and any step still pending.
+For an existing Deploy to Cloudflare copy with a dashboard path, walk me through setting BUCKET_BRIGADE_APP_URL in Workers Builds and retrying the build. Use the README verification steps for the deployment mode I chose. Report which checks passed and any step still pending.
 ```
 
 ### Worker variables

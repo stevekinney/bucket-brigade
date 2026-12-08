@@ -46,7 +46,6 @@ function run(command: string[], options: { interactive?: boolean; allowFailure?:
 
 const wrangler = (...args: string[]) => ['bunx', 'wrangler', ...args];
 const cf = (...args: string[]) => ['bunx', 'cf', ...args];
-
 const isWorkersDev = (url: string) => new URL(url).host.endsWith('.workers.dev');
 const hostOf = (url?: string) => (url && !isWorkersDev(url) ? new URL(url).host : undefined);
 // `cf` writes `result_info:` to stderr, so stdout is JSON; the slice is a fallback.
@@ -283,7 +282,6 @@ async function verify(appUrl: string, clientId: string, clientSecret: string) {
 }
 
 async function setUpNew() {
-	// A file with deployment values but no Worker name deploys to the name in wrangler.jsonc.
 	const deployed = ['BUCKET', 'DATABASE', 'DATABASE_ID', 'URL', 'APP_URL'].some((name) => get(name));
 	const previousWorker = get('WORKER') ?? (deployed ? experimental_readRawConfig({ config: join(ROOT, 'wrangler.jsonc') }).rawConfig.name : undefined);
 	signIn();
@@ -373,7 +371,6 @@ async function setUpNew() {
 	save();
 	if (teamDomain) await setUpAccess(get('APP_URL')!, email, teamDomain);
 
-	// The first deploy has neither the workers.dev URL nor the Access values, so deploy again with them.
 	if (wantsApp || !imageOrigin) {
 		heading('Publish the final settings');
 		run(['bun', 'run', 'build']);
@@ -384,8 +381,9 @@ async function setUpNew() {
 }
 
 async function setUpFinish() {
-	signIn();
 	const worker = ask('Name of the deployed Worker', { flag: 'worker', fallback: get('WORKER') ?? 'bucket-brigade', required: true });
+	if (get('WORKER') && worker !== get('WORKER')) fail(`Choose a different ${ENV_FILE_VARIABLE} for another Worker.`);
+	signIn();
 	const imageUrl = httpsUrl(
 		ask('URL for image links, such as https://<worker>.<subdomain>.workers.dev', { flag: 'image-host', fallback: get('URL'), required: true }),
 		'image-host', true,
@@ -455,6 +453,8 @@ async function showResult(imageUrl: string, appUrl?: string, existingBuild = fal
 async function setUpConnect() {
 	const imageUrl = httpsUrl(ask('URL for image links', { flag: 'image-host', fallback: get('URL'), required: true }), 'image-host', true);
 	const appUrl = httpsUrl(ask('URL of the web app', { flag: 'app-host', fallback: get('APP_URL'), required: true }), 'app-host');
+	const savedAppUrl = get('APP_URL')?.replace(/\/+$/, '');
+	if (savedAppUrl && appUrl !== savedAppUrl) fail(`Choose a different ${ENV_FILE_VARIABLE} for another dashboard URL.`);
 	const clientId = ask('Service token client ID', { flag: 'client-id', fallback: get('ACCESS_CLIENT_ID'), required: true });
 	printPlan(
 		[
@@ -464,7 +464,7 @@ async function setUpConnect() {
 		],
 		{ account: false },
 	);
-	const clientSecret = await readSecret('Service token client secret', get('ACCESS_CLIENT_SECRET'));
+	const clientSecret = await readSecret('Service token client secret', clientId === get('ACCESS_CLIENT_ID') ? get('ACCESS_CLIENT_SECRET') : undefined);
 	if (!clientSecret) fail(tty ? 'The client secret is required.' : 'Pipe the client secret into setup on stdin.');
 
 	unset('ACCESS_TOKEN_ID');
@@ -478,7 +478,6 @@ async function setUpConnect() {
 	if (!(await verify(appUrl, clientId, clientSecret))) process.exit(1);
 }
 
-// A file another mode wrote holds a different deployment's settings, which this run would overwrite.
 function guardEnvFile(mode: Mode) {
 	const savedMode = get('MODE');
 	const newStyle = mode !== 'new' && (get('DATABASE_ID') || (mode === 'connect' && get('ACCESS_TOKEN_ID')));
