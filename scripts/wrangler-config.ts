@@ -26,11 +26,11 @@ function deploymentProblem(root: string) {
 	const missing = ['WORKER', 'BUCKET', 'DATABASE'].map((name) => `BUCKET_BRIGADE_${name}`).filter((name) => !values[name]);
 	// Otherwise a named file would fall back to wrangler.jsonc's names, which may be another deployment's.
 	if (process.env[ENV_FILE_VARIABLE] && missing.length) {
-		return `${envFilePath(root)} doesn't set ${missing.join(', ')}, so it would build for wrangler.jsonc's names. Run \`bun run setup\` with ${ENV_FILE_VARIABLE} set, or add them.`;
+		return `${envFilePath(root)} doesn't set ${missing.join(', ')}, so it would build for wrangler.jsonc's names. Run \`npm run setup\` with ${ENV_FILE_VARIABLE} set, or add them.`;
 	}
 }
 
-// Runs at build time, not config time, because `svelte-kit sync` (and so `bun run check`) loads the Vite config as a build.
+// Runs at build time, not config time, because `svelte-kit sync` (and so `npm run check`) loads the Vite config as a build.
 export function assertDeployable(root: string) {
 	const problem = deploymentProblem(root);
 	if (problem) throw new Error(problem);

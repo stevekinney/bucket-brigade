@@ -13,7 +13,7 @@ Run the setup wizard to deploy from your terminal. Use the [Deploy to Cloudflare
 
 ### Before you start
 
-- Install [Git](https://git-scm.com/downloads), [Node.js 24](https://nodejs.org/en/download), and [Bun](https://bun.sh/docs/installation) on the machine where you’ll run setup.
+- Install [Git](https://git-scm.com/downloads) and [Node.js 24](https://nodejs.org/en/download) (24.12 or later, with npm) on the machine where you’ll run setup.
 - In your Cloudflare account, activate [R2](https://developers.cloudflare.com/r2/get-started/) and register a [`workers.dev` subdomain](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/). The default setup serves files from the Worker’s hostname and puts the dashboard at `/dashboard`. You can use custom hostnames on a zone in the same Cloudflare account.
 - Set up [Cloudflare Zero Trust](https://developers.cloudflare.com/cloudflare-one/) if you want the dashboard and CLI. The wizard can also deploy a files-only Worker. Enable [Cloudflare Images](https://developers.cloudflare.com/images/optimization/binding/) for image resizing.
 
@@ -24,29 +24,29 @@ Run these commands in your terminal. The two login commands open your browser. Y
 ```sh
 git clone https://github.com/stevekinney/bucket-brigade.git
 cd bucket-brigade
-bun install --frozen-lockfile
-bunx wrangler login
-bunx cf auth login
-bun run setup
+npm ci
+npx --no-install wrangler login
+npx --no-install cf auth login
+npm run setup
 ```
 
 Press Enter to pick `new`. Choose your Worker name and press Enter to use the same name for R2 and D1. Keep the default hostnames to use `workers.dev`, or enter separate custom hostnames for the public files and dashboard. For a dashboard, enter the email address allowed to sign in. The wizard shows you the resources it will use before it makes changes.
 
-Use `finish` to configure an existing Worker, or `connect` to use the CLI with someone else’s deployment. Run `bun run setup -- --help` for flags and noninteractive usage. For another deployment from the same clone, set `BUCKET_BRIGADE_ENV_FILE=.env.another-deployment` on setup and subsequent commands so each deployment has its own settings.
+Use `finish` to configure an existing Worker, or `connect` to use the CLI with someone else’s deployment. Run `npm run setup -- --help` for flags and noninteractive usage. For another deployment from the same clone, set `BUCKET_BRIGADE_ENV_FILE=.env.another-deployment` on setup and subsequent commands so each deployment has its own settings.
 
 ### With the Deploy to Cloudflare button
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/stevekinney/bucket-brigade)
 
-The button copies the repository, provisions R2 and D1, and sets up Workers Builds. Keep `bun run build` and `bun run deploy` as the build and deploy commands so changes apply D1 migrations before publishing. [Cloudflare’s Deploy button documentation](https://developers.cloudflare.com/workers/platform/deploy-buttons/) describes what gets provisioned.
+The button copies the repository, provisions R2 and D1, and sets up Workers Builds. Set the build and deploy commands to `npm run build` and `npm run deploy` so changes apply D1 migrations before publishing. For an existing Workers Builds copy, update any saved Bun commands in Settings › Build when adopting this version. [Cloudflare’s Deploy button documentation](https://developers.cloudflare.com/workers/platform/deploy-buttons/) describes what gets provisioned.
 
-After the first build succeeds, clone your copy, install, and sign in with both commands above. Run `bun run setup -- --mode finish` with the actual Worker name and public file origin from the dashboard. Accept the suggested `/dashboard` URL if you’re using `workers.dev`. If you chose custom domains, add them under the Worker’s Domains & Routes first.
+After the first build succeeds, clone your copy, install, and sign in with both commands above. Run `npm run setup -- --mode finish` with the actual Worker name and public file origin from the dashboard. Accept the suggested `/dashboard` URL if you’re using `workers.dev`. If you chose custom domains, add them under the Worker’s Domains & Routes first.
 
 For a dashboard URL with a path, set `BUCKET_BRIGADE_APP_URL` to that full URL in Settings › Build › Build variables and secrets, then retry the latest build. The build uses the path for dashboard routes and assets. The wizard configures runtime settings separately. Until the Access setup and path build are in place, you can expect dashboard verification to be pending. To wire Access by hand, create a [self-hosted Access application](https://developers.cloudflare.com/workers/configuration/cloudflare-access/) for the dashboard URL and set the Worker variables below.
 
 ### Verify your deployment
 
-For a dashboard deployment, open the dashboard URL printed by setup and sign in with the email you entered. Run `bun run bb -- list` from the clone. An empty list is expected on a new deployment. Upload a disposable screenshot, open its public link while signed out, and add `?w=640` if you enabled Images. Delete the screenshot when you’re done. Use the same `BUCKET_BRIGADE_ENV_FILE` throughout if you picked a separate settings file.
+For a dashboard deployment, open the dashboard URL printed by setup and sign in with the email you entered. Run `npm run bb -- list` from the clone. An empty list is expected on a new deployment. Upload a disposable screenshot, open its public link while signed out, and add `?w=640` if you enabled Images. Delete the screenshot when you’re done. Use the same `BUCKET_BRIGADE_ENV_FILE` throughout if you picked a separate settings file.
 
 For a files-only deployment, upload a uniquely named test image to your bucket from the Cloudflare R2 dashboard. In a signed-out browser, open the public files URL printed by setup with `/<object-key>` appended. Once the image loads, delete the test object from R2.
 
@@ -57,7 +57,7 @@ Copy this prompt into your assistant from a clone of Bucket Brigade.
 ```text
 Help me deploy this Bucket Brigade repository to my Cloudflare account. Read README.md and .claude/skills/setup/SKILL.md first. Ask whether I’m creating a new Worker, finishing a Deploy to Cloudflare copy, or connecting the CLI to an existing deployment. Use workers.dev by default and ask before choosing custom domains.
 
-Check that I have Node.js 24, Bun, an R2 subscription, and a workers.dev subdomain. For a dashboard, help me check Zero Trust and choose the email allowed to sign in. For image resizing, help me check Cloudflare Images.
+Check that I have Node.js 24 and npm, an R2 subscription, and a workers.dev subdomain. For a dashboard, help me check Zero Trust and choose the email allowed to sign in. For image resizing, help me check Cloudflare Images.
 
 Give me the exact commands for my selected mode and identify any dashboard steps I need to do. I will run the login and setup commands in my own terminal. Keep credentials in my terminal and Cloudflare account. Never ask me to share a token, a client secret, or an env file.
 
@@ -66,7 +66,7 @@ For an existing Deploy to Cloudflare copy with a dashboard path, walk me through
 
 ### Worker variables
 
-The Worker reads four values. They aren't in `wrangler.jsonc`, so redeploys never overwrite them. Set them as variables or secrets in the dashboard, or in the env file when you deploy with `bun run deploy`. `bun run setup -- --mode finish` sets them as secrets.
+The Worker reads four values. They aren't in `wrangler.jsonc`, so redeploys never overwrite them. Set them as variables or secrets in the dashboard, or in the env file when you deploy with `npm run deploy`. `npm run setup -- --mode finish` sets them as secrets.
 
 | Worker variable | `.env` name | What it is |
 | --- | --- | --- |
@@ -77,11 +77,11 @@ The Worker reads four values. They aren't in `wrangler.jsonc`, so redeploys neve
 
 ## The `bb` CLI
 
-`bb` runs on Node 24 or later, or on Bun. Install it once from the project directory. `bun link` (or `npm link`) puts `bb` on your `PATH`, and you can then run it from anywhere:
+`bb` runs on Node.js 24. Install it once from the project directory. `npm link` puts `bb` on your `PATH`, and you can then run it from anywhere:
 
 ```sh
-bun install
-bun link
+npm ci
+npm link
 ```
 
 | Command | What it does |
@@ -171,7 +171,7 @@ To make every request reach the Worker, Workers Cache is off and responses carry
 
 ## How it works
 
-- **Routing:** `src/hooks.server.ts` sends any request outside `APP_URL` to `src/lib/server/media.ts`, before SvelteKit routing or the Access check runs. Key-shaped paths (`/<16 hex characters>.<ext>`) go there on every hostname. The build sets SvelteKit's base path from `APP_URL`'s path, and the `reroute` hook in `src/hooks.ts` keeps SvelteKit from 404ing file paths outside that base before `handle` sees them. `bun run dev` always serves the app at the root.
+- **Routing:** `src/hooks.server.ts` sends any request outside `APP_URL` to `src/lib/server/media.ts`, before SvelteKit routing or the Access check runs. Key-shaped paths (`/<16 hex characters>.<ext>`) go there on every hostname. The build sets SvelteKit's base path from `APP_URL`'s path, and the `reroute` hook in `src/hooks.ts` keeps SvelteKit from 404ing file paths outside that base before `handle` sees them. `npm run dev` always serves the app at the root.
 - **Originals:** stored in R2 at `<hash>.<ext>`. They're served with their ETag and with support for Range requests.
 - **Resized copies:** stored at `variants/<key>/<params>.<format>`, for example `variants/ac116eaace465637.png/w256-q85.webp`.
   - On a miss, the Worker resizes the original with the [Images binding](https://developers.cloudflare.com/images/optimization/binding/) and returns the result. It writes the result to R2 in the background.
@@ -181,7 +181,7 @@ To make every request reach the Worker, Workers Cache is off and responses carry
 
 ## Configuration
 
-`bb` and `bun run deploy` read these from the environment, falling back to the project's env file wherever `bb` is run from. `bun run setup` reads and writes only the env file. The env file is `.env` unless `BUCKET_BRIGADE_ENV_FILE` names another one, relative to the project directory. When it does, the `BUCKET_BRIGADE_*` values come only from that file, because `bun run` loads `.env` into the environment on its own, and setup passes the file on to everything it runs.
+`bb` and `npm run deploy` read these from the environment, falling back to the project's env file wherever `bb` is run from. `npm run setup` reads and writes only the env file. The env file is `.env` unless `BUCKET_BRIGADE_ENV_FILE` names another one, relative to the project directory. When it does, the `BUCKET_BRIGADE_*` values come only from that file, and setup passes the selected file on to everything it runs.
 
 | Variable | Used by | Default |
 | --- | --- | --- |
@@ -198,43 +198,43 @@ To make every request reach the Worker, Workers Cache is off and responses carry
 | `BUCKET_BRIGADE_ACCESS_CLIENT_ID` | `bb` | none; `bb` is refused by Access |
 | `BUCKET_BRIGADE_ACCESS_CLIENT_SECRET` | `bb` | none; `bb` is refused by Access |
 | `BUCKET_BRIGADE_ACCESS_TOKEN_ID` | setup, to find the token on later runs | none |
-| `BUCKET_BRIGADE_MODE` | setup, which records its last mode; the build, `bun run migrate` and so `bun run deploy` refuse to run from a `finish` or `connect` env file, since that deployment is deployed elsewhere | `new` |
+| `BUCKET_BRIGADE_MODE` | setup, which records its last mode; the build, `npm run migrate` and so `npm run deploy` refuse to run from a `finish` or `connect` env file, since that deployment is deployed elsewhere | `new` |
 
-`wrangler.jsonc` is the generic config the Deploy button uses. When any `BUCKET_BRIGADE_*` value is set, the build writes `wrangler.local.json`, which is that config plus the values above: account, names, IDs, custom domains, and Worker variables. The build deploys from that file, and `bun run migrate` applies migrations to the database it names. On Workers Builds, which sets `WORKERS_CI`, the generated file leaves out the Worker variables and custom domains. Without any values, a deploy uses `wrangler.jsonc` as is: a Worker, bucket and database named `bucket-brigade`, reused if they already exist in the account (Wrangler creates them otherwise).
+`wrangler.jsonc` is the generic config the Deploy button uses. When any `BUCKET_BRIGADE_*` value is set, the build writes `wrangler.local.json`, which is that config plus the values above: account, names, IDs, custom domains, and Worker variables. The build deploys from that file, and `npm run migrate` applies migrations to the database it names. On Workers Builds, which sets `WORKERS_CI`, the generated file leaves out the Worker variables and custom domains. Without any values, a deploy uses `wrangler.jsonc` as is: a Worker, bucket and database named `bucket-brigade`, reused if they already exist in the account (Wrangler creates them otherwise).
 
-Outside Workers Builds, the build refuses to run when the env file's `BUCKET_BRIGADE_MODE` is `finish` or `connect`, and when `BUCKET_BRIGADE_ENV_FILE` names a file that doesn't set `BUCKET_BRIGADE_WORKER`, `BUCKET_BRIGADE_BUCKET` and `BUCKET_BRIGADE_DATABASE`. A named env file therefore never falls back to the `bucket-brigade` names, which may be another deployment's. `bun run migrate` makes the same checks. `bun run dev` and `bun run check` skip them, since neither touches a deployment.
+Outside Workers Builds, the build refuses to run when the env file's `BUCKET_BRIGADE_MODE` is `finish` or `connect`, and when `BUCKET_BRIGADE_ENV_FILE` names a file that doesn't set `BUCKET_BRIGADE_WORKER`, `BUCKET_BRIGADE_BUCKET` and `BUCKET_BRIGADE_DATABASE`. A named env file therefore never falls back to the `bucket-brigade` names, which may be another deployment's. `npm run migrate` makes the same checks. `npm run dev` and `npm run check` skip them, since neither touches a deployment.
 
-`bun run deploy` builds, applies D1 migrations, and deploys. On Workers Builds it skips the build, since the build command already ran. Wrangler needs its own `wrangler login`, separate from `cf`'s.
+`npm run deploy` builds, applies D1 migrations, and deploys. On Workers Builds it skips the build, since the build command already ran. Wrangler needs its own `wrangler login`, separate from `cf`'s.
 
 ### Using `bb` on another machine
 
-`bb` needs Node 24 or Bun, the CLI, and an env file with the two URLs and the service token:
+`bb` needs Node.js 24, the CLI, and an env file with the two URLs and the service token:
 
 ```sh
 git clone https://github.com/stevekinney/bucket-brigade.git
 cd bucket-brigade
-bun install
-bun link
-bun run setup -- --mode connect
+npm ci
+npm link
+npm run setup -- --mode connect
 ```
 
-`connect` asks for the image URL, the app URL, and the service token's client ID and secret, then checks them against the app's API. You can also copy the env file from the machine you set up on, or set `BUCKET_BRIGADE_URL`, `BUCKET_BRIGADE_APP_URL`, `BUCKET_BRIGADE_ACCESS_CLIENT_ID` and `BUCKET_BRIGADE_ACCESS_CLIENT_SECRET` in your shell. `bun link` points `bb` at this clone, so run it again if you move the directory. To give someone else access without sharing your token, create another service token in the Zero Trust dashboard and add it to the app's Access policy.
+`connect` asks for the image URL, the app URL, and the service token's client ID and secret, then checks them against the app's API. You can also copy the env file from the machine you set up on, or set `BUCKET_BRIGADE_URL`, `BUCKET_BRIGADE_APP_URL`, `BUCKET_BRIGADE_ACCESS_CLIENT_ID` and `BUCKET_BRIGADE_ACCESS_CLIENT_SECRET` in your shell. `npm link` points `bb` at this clone, so run it again if you move the directory. To give someone else access without sharing your token, create another service token in the Zero Trust dashboard and add it to the app's Access policy.
 
 `bb open` and `bb ui` open a browser with `open` on macOS, `xdg-open` on Linux, and `start` on Windows.
 
 ## Development
 
 ```sh
-bun run dev         # the Worker at http://localhost:5173, with local R2 and D1; Access is skipped
-bun run check       # regenerate binding types, typecheck the app, and typecheck the CLI
-bun run bb -- list  # run the CLI from source without linking it; point BUCKET_BRIGADE_APP_URL at the dev server to use local data
+npm run dev         # the Worker at http://localhost:5173, with local R2 and D1; Access is skipped
+npm run check       # regenerate binding types, typecheck the app, and typecheck the CLI
+npm run bb -- list  # run the CLI from source without linking it; point BUCKET_BRIGADE_APP_URL at the dev server to use local data
 ```
 
-In development, key-shaped paths such as `/ac116eaace465637.png` serve files from the local bucket and everything else is the app. To put a file in the local bucket, run `bunx wrangler r2 object put <bucket>/<key> --local --file <path> --content-type <type>`.
+In development, key-shaped paths such as `/ac116eaace465637.png` serve files from the local bucket and everything else is the app. To put a file in the local bucket, run `npx --no-install wrangler r2 object put <bucket>/<key> --local --file <path> --content-type <type>`.
 
 Guidance for coding agents is in `AGENTS.md`, with skills for setting up, deploying and operating a deployment in `.claude/skills/`.
 
-The `Check` workflow in `.github/workflows/check.yml` runs `bun run check` and `bun run build` on every push and pull request. Neither needs Cloudflare credentials.
+The `Check` workflow in `.github/workflows/check.yml` runs `npm run check`, `npm test`, and `npm run build` on every push and pull request. These commands need no Cloudflare credentials.
 
 ## License
 
